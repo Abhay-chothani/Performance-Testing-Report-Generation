@@ -161,6 +161,22 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    // 4. Fallback: Try Google PageSpeed REST API (works in Vercel serverless environment)
+    try {
+      const mRes = await runPageSpeedAudit(parsedUrl, 'mobile', apiKey);
+      const dRes = await runPageSpeedAudit(parsedUrl, 'desktop', apiKey);
+      if (!mRes.error && !dRes.error) {
+        return NextResponse.json({
+          url: parsedUrl,
+          pageName: mRes.pageName || dRes.pageName || derivePageName(parsedUrl),
+          mobile: mRes,
+          desktop: dRes,
+        });
+      }
+    } catch (apiFallbackErr) {
+      console.warn('PageSpeed REST API fallback failed:', apiFallbackErr);
+    }
+
     return NextResponse.json(
       { error: 'Failed to generate live PageSpeed audit. Please check network connectivity or provide an API Key.' },
       { status: 500 }

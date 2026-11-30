@@ -1,12 +1,34 @@
 import asyncio
 import json
+import os
 import re
 import sys
 import time
 import base64
+from urllib.parse import quote
 from playwright.async_api import async_playwright
 
-async def audit(target_url: str):
+
+def strip_form_factor(url_str: str) -> str:
+    if not url_str:
+        return url_str
+    cleaned = re.sub(
+        r'([?&])form_factor=(mobile|desktop)(&|$)',
+        lambda m: m.group(1) if m.group(3) == '&' else '',
+        url_str,
+        flags=re.IGNORECASE,
+    )
+    return cleaned.rstrip('?&')
+
+
+def with_form_factor(url_str: str, factor: str) -> str:
+    cleaned = strip_form_factor(url_str)
+    if not cleaned:
+        return cleaned
+    sep = "&" if "?" in cleaned else "?"
+    return f"{cleaned}{sep}form_factor={factor}"
+
+async def audit(target_url: str, strategy: str = "both"):
     start = time.time()
     result = {
         "success": False,
@@ -32,197 +54,183 @@ async def audit(target_url: str):
         }
     }
 
+    want_mobile = strategy in ("mobile", "both")
+    want_desktop = strategy in ("desktop", "both")
+
     async with async_playwright() as p:
-        browser = await p.chromium.launch(
-            headless=True,
-            executable_path="C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-            args=[
+        chrome_path = "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe"
+        launch_kwargs = {
+            "headless": True,
+            "args": [
                 "--disable-blink-features=AutomationControlled",
                 "--no-sandbox",
                 "--disable-dev-shm-usage"
-            ]
-        )
+            ],
+        }
+        if os.path.exists(chrome_path):
+            launch_kwargs["executable_path"] = chrome_path
+
+        browser = await p.chromium.launch(**launch_kwargs)
         context = await browser.new_context(
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
-            viewport={"width": 1280, "height": 900}
+            viewport={"width": 1280, "height": 1060}
         )
         page = await context.new_page()
 
-        encoded = target_url.replace(":", "%3A").replace("/", "%2F")
-        init_url = f"https://pagespeed.web.dev/analysis?url={encoded}&form_factor=mobile"
-        
+        encoded = quote(target_url, safe="")
+        init_url = (
+            f"https://pagespeed.web.dev/analysis?url={encoded}"
+            if strategy == "both"
+            else f"https://pagespeed.web.dev/analysis?url={encoded}&form_factor={strategy}"
+        )
+
+        rate_limited = {"hit": False}
+
+        def on_response(resp):
+            try:
+                if "pagespeed.web.dev" in resp.url and "batchexecute" in resp.url and resp.status == 429:
+                    rate_limited["hit"] = True
+            except Exception:
+                pass
+
+        page.on("response", on_response)
+
         try:
             await page.goto(init_url, wait_until="commit", timeout=60000)
 
-            # Wait for Google analysis to complete and gauges to be ready
-            gauges_ready = False
-            for _ in range(40):
-                await asyncio.sleep(2)
-                gauges_ready = await page.evaluate('''() => {
-                    const gauges = Array.from(document.querySelectorAll(".lh-gauge__percentage"));
-                    const visible = gauges.filter(g => {
-                        const r = g.getBoundingClientRect();
-                        return r.width > 0 && r.height > 0 && window.getComputedStyle(g).display !== 'none' && g.innerText.trim().length > 0;
-                    });
-                    return visible.length >= 4;
-                }''')
-                if gauges_ready:
-                    break
+            # Helper to wait for gauges and preview thumbnail (fails fast on 429 or error banner)
+            async def wait_for_scores_and_thumbnail(tab_selector=None):
+                ready = False
+                for _ in range(45):
+                    if rate_limited["hit"]:
+                        result["rateLimited"] = True
+                        raise Exception("pagespeed.web.dev returned 429 rate limit")
 
-            if not gauges_ready:
-                raise Exception("Mobile audit failed: PageSpeed gauges never appeared")
-
-            await asyncio.sleep(2)
-            analyzed_mobile_url = page.url
-
-            # --- EXTRACT MOBILE SCORES ---
-            m_scores = await page.evaluate('''() => {
-                const gauges = Array.from(document.querySelectorAll(".lh-gauge__percentage"));
-                const visible = gauges.filter(g => {
-                    const r = g.getBoundingClientRect();
-                    return r.width > 0 && r.height > 0 && window.getComputedStyle(g).display !== 'none' && g.innerText.trim().length > 0;
-                });
-                return visible.slice(0, 4).map(g => parseInt(g.innerText.trim()) || 0);
-            }''')
-
-            while len(m_scores) < 4:
-                m_scores.append(0)
-
-            # Mobile TBT (Visible element only)
-            m_tbt = 0
-            try:
-                m_tbt_text = await page.evaluate('''() => {
-                    const elements = Array.from(document.querySelectorAll('*'));
-                    for (let el of elements) {
-                        if (el.textContent && el.textContent.trim() === 'Total Blocking Time') {
-                            const r = el.getBoundingClientRect();
-                            if (r.width > 0 && r.height > 0) {
-                                const parent = el.closest('div') || el.parentElement;
-                                return parent ? parent.innerText : '';
+                    await asyncio.sleep(2)
+                    eval_res = await page.evaluate('''(tabSel) => {
+                        if (tabSel) {
+                            const tab = document.querySelector(tabSel);
+                            if (tab && tab.getAttribute("aria-selected") !== "true") {
+                                // Still check for page-level error banners
+                                const txt = document.body ? document.body.innerText : "";
+                                if (/Unable to resolve|Something went wrong|Too many requests|Quota exceeded|Lighthouse returned error|FAILED_DOCUMENT_REQUEST/i.test(txt)) {
+                                    return { ready: false, error: txt.slice(0, 400) };
+                                }
+                                return { ready: false, error: null };
                             }
                         }
+                        const gauges = Array.from(document.querySelectorAll(".lh-gauge__percentage"));
+                        const visible = gauges.filter(g => {
+                            const r = g.getBoundingClientRect();
+                            return r.width > 0 && r.height > 0 && window.getComputedStyle(g).display !== 'none' && g.innerText.trim().length > 0;
+                        });
+                        if (visible.length < 4) {
+                            const txt = document.body ? document.body.innerText : "";
+                            if (/Unable to resolve|Something went wrong|Too many requests|Quota exceeded|Lighthouse returned error|FAILED_DOCUMENT_REQUEST/i.test(txt)) {
+                                return { ready: false, error: txt.slice(0, 400) };
+                            }
+                            return { ready: false, error: null };
+                        }
+
+                        // Check if website preview thumbnail is rendered and completed
+                        const thumbs = Array.from(document.querySelectorAll('.lh-final-screenshot img, .lh-screenshot img, .lh-filmstrip img, img[alt*="screenshot" i], img[src*="data:image"], div[class*="screenshot"] img'));
+                        const hasThumb = thumbs.length === 0 || thumbs.some(img => {
+                            return img.complete && (img.naturalWidth > 0 || (img.src && img.src.startsWith('data:image')));
+                        });
+
+                        return { ready: visible.length >= 4 && hasThumb, error: null };
+                    }''', tab_selector)
+                    if eval_res and eval_res.get("error"):
+                        err_snippet = eval_res["error"].replace("\n", " ").strip()
+                        if rate_limited["hit"] or "too many requests" in err_snippet.lower() or "quota" in err_snippet.lower():
+                            result["rateLimited"] = True
+                        raise Exception(f"PageSpeed web error: {err_snippet}")
+                    ready = bool(eval_res and eval_res.get("ready"))
+                    if ready:
+                        break
+                return ready
+
+            async def prepare_clean_report_view():
+                # Dismiss Google cookie notice if present so it doesn't cover Speed Index
+                try:
+                    cookie_btn = await page.query_selector(
+                        "a:has-text('Ok, Got it.'), button:has-text('Ok, Got it.'), [aria-label*='cookie' i] button"
+                    )
+                    if cookie_btn and await cookie_btn.is_visible():
+                        await cookie_btn.click()
+                        await asyncio.sleep(0.3)
+                except Exception:
+                    pass
+
+                # Scroll visible Lighthouse report summary cleanly below the sticky PageSpeed header
+                await page.evaluate('''() => {
+                    const candidates = Array.from(
+                        document.querySelectorAll(".lh-scores-header, .lh-categories, .lh-container, div[role='tabpanel'], main")
+                    );
+                    const visibleTarget = candidates.find(el => {
+                        const r = el.getBoundingClientRect();
+                        return r.width > 0 && r.height > 0 && window.getComputedStyle(el).display !== 'none';
+                    });
+                    if (visibleTarget) {
+                        const headerOffset = 115;
+                        const top = visibleTarget.getBoundingClientRect().top + window.scrollY - headerOffset;
+                        window.scrollTo({ top: Math.max(0, top), behavior: "instant" });
                     }
-                    return '';
                 }''')
-                m_match_ms = re.search(r'(\d+[\d,]*)\s*ms', m_tbt_text)
-                m_match_s = re.search(r'([\d.]+)\s*s', m_tbt_text)
-                if m_match_ms:
-                    m_tbt = int(m_match_ms.group(1).replace(',', ''))
-                elif m_match_s:
-                    m_tbt = round(float(m_match_s.group(1)) * 1000)
-            except:
-                pass
+                await asyncio.sleep(0.8)
 
-            # Mobile Screenshot
-            m_bytes = await page.screenshot(type="jpeg", quality=75)
-            m_b64 = "data:image/jpeg;base64," + base64.b64encode(m_bytes).decode('utf-8')
+            # --- MOBILE AUDIT ---
+            if want_mobile:
+                m_ready = await wait_for_scores_and_thumbnail("#mobile_tab")
+                if not m_ready:
+                    raise Exception("Mobile audit failed: PageSpeed gauges and thumbnail never appeared")
 
-            # --- SWITCH TO DESKTOP TAB ---
-            analyzed_desktop_url = analyzed_mobile_url.replace("form_factor=mobile", "form_factor=desktop")
-            if "form_factor=" not in analyzed_desktop_url:
-                analyzed_desktop_url += ("&" if "?" in analyzed_desktop_url else "?") + "form_factor=desktop"
+                # Allow any remaining animations or thumbnail renders to settle
+                await asyncio.sleep(2)
+                await prepare_clean_report_view()
 
-            desktop_tab = await page.query_selector("#desktop_tab, [role='tab']:has-text('Desktop'), button:has-text('Desktop')")
-            if desktop_tab:
-                await desktop_tab.click()
+                analyzed_mobile_url = page.url
 
-            # Wait for desktop gauges to be rendered with actual numbers
-            d_ready = False
-            for _ in range(25):
-                await asyncio.sleep(1)
-                d_ready = await page.evaluate('''() => {
-                    const tab = document.querySelector("#desktop_tab");
-                    if (tab && tab.getAttribute("aria-selected") !== "true") return false;
+                m_scores = await page.evaluate('''() => {
                     const gauges = Array.from(document.querySelectorAll(".lh-gauge__percentage"));
                     const visible = gauges.filter(g => {
                         const r = g.getBoundingClientRect();
                         return r.width > 0 && r.height > 0 && window.getComputedStyle(g).display !== 'none' && g.innerText.trim().length > 0;
                     });
-                    return visible.length >= 4;
+                    return visible.slice(0, 4).map(g => parseInt(g.innerText.trim()) || 0);
                 }''')
-                if d_ready:
-                    break
+                while len(m_scores) < 4:
+                    m_scores.append(0)
 
-            # If desktop tab click didn't yield visible gauges, navigate directly to analyzed_desktop_url
-            if not d_ready and "analysis/" in analyzed_desktop_url:
+                m_tbt = 0
                 try:
-                    await page.goto(analyzed_desktop_url, wait_until="commit", timeout=30000)
-                    for _ in range(20):
-                        await asyncio.sleep(1)
-                        d_ready = await page.evaluate('''() => {
-                            const gauges = Array.from(document.querySelectorAll(".lh-gauge__percentage"));
-                            const visible = gauges.filter(g => {
-                                const r = g.getBoundingClientRect();
-                                return r.width > 0 && r.height > 0 && window.getComputedStyle(g).display !== 'none' && g.innerText.trim().length > 0;
-                            });
-                            return visible.length >= 4;
-                        }''')
-                        if d_ready:
-                            break
+                    m_tbt_text = await page.evaluate('''() => {
+                        const elements = Array.from(document.querySelectorAll('*'));
+                        for (let el of elements) {
+                            if (el.textContent && el.textContent.trim() === 'Total Blocking Time') {
+                                const r = el.getBoundingClientRect();
+                                if (r.width > 0 && r.height > 0) {
+                                    const parent = el.closest('div') || el.parentElement;
+                                    return parent ? parent.innerText : '';
+                                }
+                            }
+                        }
+                        return '';
+                    }''')
+                    m_match_ms = re.search(r'(\d+[\d,]*)\s*ms', m_tbt_text)
+                    m_match_s = re.search(r'([\d.]+)\s*s', m_tbt_text)
+                    if m_match_ms:
+                        m_tbt = int(m_match_ms.group(1).replace(',', ''))
+                    elif m_match_s:
+                        m_tbt = round(float(m_match_s.group(1)) * 1000)
                 except:
                     pass
 
-            # --- EXTRACT DESKTOP SCORES (Visible gauges only) ---
-            d_scores = await page.evaluate('''() => {
-                const gauges = Array.from(document.querySelectorAll(".lh-gauge__percentage"));
-                const visible = gauges.filter(g => {
-                    const r = g.getBoundingClientRect();
-                    return r.width > 0 && r.height > 0 && window.getComputedStyle(g).display !== 'none' && g.innerText.trim().length > 0;
-                });
-                return visible.slice(0, 4).map(g => parseInt(g.innerText.trim()) || 0);
-            }''')
+                # Capture real pagespeed.web.dev mobile screenshot (PNG)
+                m_bytes = await page.screenshot(type="png", full_page=False)
+                m_b64 = base64.b64encode(m_bytes).decode('utf-8')
 
-            while len(d_scores) < 4:
-                d_scores.append(0)
-
-            # If desktop scores failed to extract (e.g. all 0s), fail audit so fallback applies
-            if d_scores[0] == 0 and d_scores[1] == 0 and d_scores[2] == 0:
-                raise Exception("Desktop audit failed: Desktop gauges were not ready (all 0s)")
-
-            # Desktop TBT (Visible element only)
-            d_tbt = 0
-            try:
-                d_tbt_text = await page.evaluate('''() => {
-                    const elements = Array.from(document.querySelectorAll('*'));
-                    for (let el of elements) {
-                        if (el.textContent && el.textContent.trim() === 'Total Blocking Time') {
-                            const r = el.getBoundingClientRect();
-                            if (r.width > 0 && r.height > 0) {
-                                const parent = el.closest('div') || el.parentElement;
-                                return parent ? parent.innerText : '';
-                            }
-                        }
-                    }
-                    return '';
-                }''')
-                d_match_ms = re.search(r'(\d+[\d,]*)\s*ms', d_tbt_text)
-                d_match_s = re.search(r'([\d.]+)\s*s', d_tbt_text)
-                if d_match_ms:
-                    d_tbt = int(d_match_ms.group(1).replace(',', ''))
-                elif d_match_s:
-                    d_tbt = round(float(d_match_s.group(1)) * 1000)
-            except:
-                pass
-
-            # Desktop Screenshot
-            d_bytes = await page.screenshot(type="jpeg", quality=75)
-            d_b64 = "data:image/jpeg;base64," + base64.b64encode(d_bytes).decode('utf-8')
-
-            # Page Name derivation
-            cleaned_name = "Home page"
-            try:
-                parsed_path = target_url.split("//", 1)[-1].split("/", 1)[-1].rstrip('/')
-                if parsed_path:
-                    cleaned_name = parsed_path.replace("-", " ").replace("_", " ").title()
-            except:
-                pass
-
-            result = {
-                "success": True,
-                "url": target_url,
-                "pageName": cleaned_name,
-                "elapsed": round(time.time() - start, 1),
-                "mobile": {
+                result["mobile"] = {
                     "performance": m_scores[0],
                     "accessibility": m_scores[1],
                     "bestPractices": m_scores[2],
@@ -230,8 +238,75 @@ async def audit(target_url: str):
                     "totalBlockingTime": m_tbt,
                     "reportUrl": analyzed_mobile_url,
                     "screenshotData": m_b64
-                },
-                "desktop": {
+                }
+
+            # --- DESKTOP AUDIT ---
+            if want_desktop:
+                if want_mobile:
+                    # Switch to Desktop tab from Mobile
+                    desktop_tab = await page.query_selector("#desktop_tab, [role='tab']:has-text('Desktop'), button:has-text('Desktop')")
+                    if desktop_tab:
+                        await desktop_tab.click()
+
+                    d_ready = await wait_for_scores_and_thumbnail("#desktop_tab")
+                    if not d_ready:
+                        # Fallback: navigate directly to desktop URL
+                        curr_url = page.url.replace("form_factor=mobile", "form_factor=desktop")
+                        if "form_factor=" not in curr_url:
+                            curr_url += ("&" if "?" in curr_url else "?") + "form_factor=desktop"
+                        await page.goto(curr_url, wait_until="commit", timeout=40000)
+                        d_ready = await wait_for_scores_and_thumbnail("#desktop_tab")
+                else:
+                    d_ready = await wait_for_scores_and_thumbnail("#desktop_tab")
+
+                if not d_ready:
+                    raise Exception("Desktop audit failed: PageSpeed desktop gauges and thumbnail never appeared")
+
+                await asyncio.sleep(2)
+                await prepare_clean_report_view()
+
+                analyzed_desktop_url = page.url
+
+                d_scores = await page.evaluate('''() => {
+                    const gauges = Array.from(document.querySelectorAll(".lh-gauge__percentage"));
+                    const visible = gauges.filter(g => {
+                        const r = g.getBoundingClientRect();
+                        return r.width > 0 && r.height > 0 && window.getComputedStyle(g).display !== 'none' && g.innerText.trim().length > 0;
+                    });
+                    return visible.slice(0, 4).map(g => parseInt(g.innerText.trim()) || 0);
+                }''')
+                while len(d_scores) < 4:
+                    d_scores.append(0)
+
+                d_tbt = 0
+                try:
+                    d_tbt_text = await page.evaluate('''() => {
+                        const elements = Array.from(document.querySelectorAll('*'));
+                        for (let el of elements) {
+                            if (el.textContent && el.textContent.trim() === 'Total Blocking Time') {
+                                const r = el.getBoundingClientRect();
+                                if (r.width > 0 && r.height > 0) {
+                                    const parent = el.closest('div') || el.parentElement;
+                                    return parent ? parent.innerText : '';
+                                }
+                            }
+                        }
+                        return '';
+                    }''')
+                    d_match_ms = re.search(r'(\d+[\d,]*)\s*ms', d_tbt_text)
+                    d_match_s = re.search(r'([\d.]+)\s*s', d_tbt_text)
+                    if d_match_ms:
+                        d_tbt = int(d_match_ms.group(1).replace(',', ''))
+                    elif d_match_s:
+                        d_tbt = round(float(d_match_s.group(1)) * 1000)
+                except:
+                    pass
+
+                # Capture real pagespeed.web.dev desktop screenshot (PNG)
+                d_bytes = await page.screenshot(type="png", full_page=False)
+                d_b64 = base64.b64encode(d_bytes).decode('utf-8')
+
+                result["desktop"] = {
                     "performance": d_scores[0],
                     "accessibility": d_scores[1],
                     "bestPractices": d_scores[2],
@@ -240,7 +315,35 @@ async def audit(target_url: str):
                     "reportUrl": analyzed_desktop_url,
                     "screenshotData": d_b64
                 }
-            }
+
+            # Derive page name from URL
+            cleaned_name = "Home page"
+            try:
+                parsed_path = target_url.split("//", 1)[-1].split("/", 1)[-1].rstrip('/')
+                if parsed_path:
+                    cleaned_name = parsed_path.replace("-", " ").replace("_", " ").title()
+            except:
+                pass
+
+            base_report_url = strip_form_factor(
+                result.get("desktop", {}).get("reportUrl")
+                or result.get("mobile", {}).get("reportUrl")
+                or f"https://pagespeed.web.dev/analysis?url={encoded}"
+            )
+            result["reportUrl"] = base_report_url
+            if "mobile" in result:
+                result["mobile"]["reportUrl"] = with_form_factor(
+                    result["mobile"].get("reportUrl") or base_report_url, "mobile"
+                )
+            if "desktop" in result:
+                result["desktop"]["reportUrl"] = with_form_factor(
+                    result["desktop"].get("reportUrl") or base_report_url, "desktop"
+                )
+
+            result["success"] = True
+            result["pageName"] = cleaned_name
+            result["elapsed"] = round(time.time() - start, 1)
+
         except Exception as ex:
             result["error"] = str(ex)
         finally:
@@ -255,7 +358,9 @@ if __name__ == "__main__":
 
     url_arg = sys.argv[1]
     out_file = sys.argv[2] if len(sys.argv) > 2 else "current_run_output.json"
-    res = asyncio.run(audit(url_arg))
+    strat_arg = sys.argv[3] if len(sys.argv) > 3 else "both"
+
+    res = asyncio.run(audit(url_arg, strat_arg))
     with open(out_file, "w", encoding="utf-8") as f:
         json.dump(res, f)
 

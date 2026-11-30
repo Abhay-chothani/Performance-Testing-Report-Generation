@@ -30,39 +30,39 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto animate-in fade-in duration-200"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-2 sm:p-4 overflow-y-auto animate-in fade-in duration-200"
       onClick={onClose}
     >
       <div
-        className="relative bg-slate-900 border border-slate-700 text-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl flex flex-col max-h-[90vh]"
+        className="relative bg-slate-900 border border-slate-700 text-white w-[95vw] sm:w-full max-w-4xl max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl p-4 sm:p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-start justify-between pb-4 border-b border-slate-800">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
+        <div className="flex items-start justify-between gap-3 pb-3 sm:pb-4 border-b border-slate-800 shrink-0">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 mb-1 flex-wrap">
               {isMobile ? (
-                <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-500/20 text-blue-400 border border-blue-500/30">
+                <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-500/20 text-blue-400 border border-blue-500/30 whitespace-nowrap">
                   <Smartphone className="w-3.5 h-3.5" /> Mobile Audit View
                 </span>
               ) : (
-                <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-500/20 text-purple-400 border border-purple-500/30">
+                <span className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-500/20 text-purple-400 border border-purple-500/30 whitespace-nowrap">
                   <Monitor className="w-3.5 h-3.5" /> Desktop Audit View
                 </span>
               )}
-              <h3 className="text-lg font-bold text-slate-100">{pageName}</h3>
+              <h3 className="text-base sm:text-lg font-bold text-slate-100 truncate">{pageName}</h3>
             </div>
             <a
               href={pageUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-xs text-blue-400 hover:text-blue-300 hover:underline flex items-center gap-1"
+              className="text-xs text-blue-400 hover:text-blue-300 hover:underline flex items-center gap-1 break-all"
             >
-              {pageUrl} <ExternalLink className="w-3 h-3" />
+              <span className="truncate">{pageUrl}</span> <ExternalLink className="w-3 h-3 shrink-0" />
             </a>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {imgSrc && (
               <a
                 href={imgSrc}
@@ -86,26 +86,14 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
         </div>
 
         {/* Screenshot Content */}
-        <div className="flex-1 overflow-auto py-6 flex items-center justify-center bg-slate-950/60 rounded-xl my-4 p-4 border border-slate-800/80">
+        <div className="flex-1 min-h-0 overflow-auto overscroll-contain py-3 sm:py-4 flex items-center justify-center bg-slate-950/60 rounded-xl my-3 sm:my-4 p-2 sm:p-4 border border-slate-800/80">
           {imgSrc ? (
-            <div
-              className={`transition-all duration-300 shadow-2xl rounded-xl overflow-hidden border border-slate-700 bg-white ${
-                isMobile
-                  ? 'max-w-[360px] w-full aspect-[9/18] ring-8 ring-slate-800 ring-offset-2 ring-offset-slate-900 rounded-[28px]'
-                  : 'max-w-[820px] w-full aspect-[16/10] ring-4 ring-slate-800 rounded-xl'
-              }`}
-            >
-              {/* Device Notch/Top bar preview for mobile */}
-              {isMobile && (
-                <div className="h-5 bg-slate-800 flex items-center justify-center">
-                  <div className="w-16 h-1 bg-slate-600 rounded-full" />
-                </div>
-              )}
+            <div className="w-full max-w-4xl mx-auto flex items-center justify-center">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={imgSrc}
                 alt={`${pageName} ${screenType} Screenshot`}
-                className="w-full h-full object-cover object-top"
+                className="w-full h-auto max-h-[75vh] object-contain rounded-lg shadow-2xl border border-slate-700 bg-white"
                 onError={(e) => {
                   // Fallback if image fails to load
                   (e.currentTarget as HTMLImageElement).src = `https://image.thum.io/get/width/1200/crop/800/${pageUrl}`;
@@ -123,10 +111,10 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
         </div>
 
         {/* Footer info */}
-        <div className="flex items-center justify-between text-xs text-slate-400 pt-2 border-t border-slate-800">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs text-slate-400 pt-2 border-t border-slate-800 shrink-0">
           <span>Captured via Google Lighthouse Engine</span>
           {screenshotUrl && (
-            <span className="font-mono text-[11px] truncate max-w-sm text-slate-500">
+            <span className="font-mono text-[11px] truncate max-w-full sm:max-w-sm text-slate-500">
               Link: {screenshotUrl}
             </span>
           )}

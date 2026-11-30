@@ -17,6 +17,7 @@ yarn-error.log*
 .temp_*
 *.log
 *.tmp
+*.tsbuildinfo
 __pycache__/
 *.py[cod]
 

@@ -4,6 +4,8 @@ import React, { useState, useRef } from 'react';
 import { Play, Upload, Globe, FileSpreadsheet, RotateCcw, Sparkles, CheckCircle2, AlertCircle } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { DEMO_URLS } from '@/lib/demoData';
+import { ConcurrencySelector } from './ConcurrencySelector';
+import { useToast } from './ToastProvider';
 
 interface UrlInputSectionProps {
   urlsText: string;
@@ -11,6 +13,8 @@ interface UrlInputSectionProps {
   onRunAudit: (urls: string[]) => void;
   onLoadDemoReport: () => void;
   isRunning: boolean;
+  concurrency: number;
+  onConcurrencyChange: (val: number) => void;
 }
 
 export const UrlInputSection: React.FC<UrlInputSectionProps> = ({
@@ -19,6 +23,8 @@ export const UrlInputSection: React.FC<UrlInputSectionProps> = ({
   onRunAudit,
   onLoadDemoReport,
   isRunning,
+  concurrency,
+  onConcurrencyChange,
 }) => {
   const [sitemapUrl, setSitemapUrl] = useState('');
   const [isSitemapModalOpen, setIsSitemapModalOpen] = useState(false);
@@ -27,6 +33,7 @@ export const UrlInputSection: React.FC<UrlInputSectionProps> = ({
   const [sitemapSuccess, setSitemapSuccess] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const { showToast } = useToast();
 
   // Parse URLs from textarea
   const extractedUrls = urlsText
@@ -67,13 +74,25 @@ export const UrlInputSection: React.FC<UrlInputSectionProps> = ({
         const unique = Array.from(new Set(foundUrls));
         if (unique.length > 0) {
           onUrlsTextChange(unique.join('\n'));
-          alert(`Successfully imported ${unique.length} URLs from ${file.name}!`);
+          showToast({
+            type: 'success',
+            title: 'URLs Imported',
+            message: `Successfully imported ${unique.length} URLs from ${file.name}!`,
+          });
         } else {
-          alert(`No valid URLs found in ${file.name}. Please ensure URLs start with http:// or https://`);
+          showToast({
+            type: 'warning',
+            title: 'No Valid URLs Found',
+            message: `No valid URLs found in ${file.name}. Please ensure URLs start with http:// or https://`,
+          });
         }
       } catch (err) {
         console.error('File parsing error:', err);
-        alert('Failed to parse file. Please upload a valid .csv or .xlsx file.');
+        showToast({
+          type: 'error',
+          title: 'Import Failed',
+          message: 'Failed to parse file. Please upload a valid .csv or .xlsx file.',
+        });
       }
     };
     reader.readAsArrayBuffer(file);
@@ -104,6 +123,11 @@ export const UrlInputSection: React.FC<UrlInputSectionProps> = ({
       if (data.urls && data.urls.length > 0) {
         onUrlsTextChange(data.urls.join('\n'));
         setSitemapSuccess(`Found ${data.urls.length} URLs from sitemap!`);
+        showToast({
+          type: 'success',
+          title: 'Sitemap Crawled',
+          message: `Found ${data.urls.length} URLs from sitemap!`,
+        });
         setTimeout(() => {
           setIsSitemapModalOpen(false);
           setSitemapSuccess(null);
@@ -218,7 +242,7 @@ https://www.girirajdigital.com/services/product-engineering/
 https://www.girirajdigital.com/ecommerce-solution/`}
           rows={6}
           disabled={isRunning}
-          className="w-full font-mono text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl p-3.5 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition resize-y disabled:opacity-60"
+          className="w-full font-mono text-base sm:text-sm bg-slate-50 border border-slate-300 rounded-xl p-3.5 text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition resize-y disabled:opacity-60"
         />
 
         <div className="absolute right-3 bottom-3 text-[11px] font-mono text-slate-400 bg-white/90 px-2 py-0.5 rounded border border-slate-200">
@@ -227,18 +251,24 @@ https://www.girirajdigital.com/ecommerce-solution/`}
       </div>
 
       {/* Action Footer */}
-      <div className="mt-4 flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
+      <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
         <div className="text-xs text-slate-500">
           💡 For each URL, both <strong className="text-slate-700">Mobile</strong> and{' '}
           <strong className="text-slate-700">Desktop</strong> audits will run automatically (2 rows per URL).
         </div>
 
-        <div className="flex items-center gap-3 w-full sm:w-auto">
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full sm:w-auto">
+          <ConcurrencySelector
+            concurrency={concurrency}
+            onConcurrencyChange={onConcurrencyChange}
+            disabled={isRunning}
+          />
+
           <button
             type="button"
             disabled={isRunning || extractedUrls.length === 0}
             onClick={() => onRunAudit(extractedUrls)}
-            className="w-full sm:w-auto flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl font-bold text-sm bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-lg shadow-emerald-600/25 hover:shadow-emerald-600/35 active:scale-[0.98] transition disabled:opacity-50 disabled:pointer-events-none"
+            className="w-full sm:w-auto h-10 sm:h-auto flex items-center justify-center gap-2.5 px-6 py-2.5 rounded-xl font-bold text-sm bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-lg shadow-emerald-600/25 hover:shadow-emerald-600/35 active:scale-[0.98] transition disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap"
           >
             <Play className="w-4 h-4 fill-white" />
             <span>{isRunning ? 'Auditing In Progress...' : `Run PageSpeed Audit (${extractedUrls.length})`}</span>
@@ -249,32 +279,33 @@ https://www.girirajdigital.com/ecommerce-solution/`}
       {/* Sitemap Modal */}
       {isSitemapModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4 animate-in fade-in"
           onClick={() => setIsSitemapModalOpen(false)}
         >
           <div
-            className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-200"
+            className="bg-white rounded-2xl w-[95vw] sm:w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl border border-slate-200"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center gap-2 mb-2">
-              <Globe className="w-5 h-5 text-indigo-600" />
-              <h3 className="text-base font-bold text-slate-800">Crawl Sitemap.xml</h3>
-            </div>
-            <p className="text-xs text-slate-500 mb-4">
-              Enter your website domain or direct sitemap URL. We’ll automatically extract all page URLs.
-            </p>
+            <div className="p-5 sm:p-6 overflow-y-auto overscroll-contain">
+              <div className="flex items-center gap-2 mb-2">
+                <Globe className="w-5 h-5 text-indigo-600" />
+                <h3 className="text-base font-bold text-slate-800">Crawl Sitemap.xml</h3>
+              </div>
+              <p className="text-xs text-slate-500 mb-4">
+                Enter your website domain or direct sitemap URL. We’ll automatically extract all page URLs.
+              </p>
 
-            <div className="mb-4">
-              <label className="text-xs font-semibold text-slate-700 block mb-1">
-                Website or Sitemap URL
-              </label>
-              <input
-                type="text"
-                value={sitemapUrl}
-                onChange={(e) => setSitemapUrl(e.target.value)}
-                placeholder="e.g. https://www.girirajdigital.com/sitemap.xml"
-                className="w-full px-3.5 py-2 text-xs border border-slate-300 rounded-lg focus:outline-none focus:border-indigo-500 font-mono text-slate-800"
-              />
+              <div className="mb-4">
+                <label className="text-xs font-semibold text-slate-700 block mb-1">
+                  Website or Sitemap URL
+                </label>
+                <input
+                  type="text"
+                  value={sitemapUrl}
+                  onChange={(e) => setSitemapUrl(e.target.value)}
+                  placeholder="e.g. https://www.girirajdigital.com/sitemap.xml"
+                  className="w-full px-3.5 py-2 text-base sm:text-sm border border-slate-300 rounded-lg focus:outline-none focus:border-indigo-500 font-mono text-slate-800"
+                />
               <div className="flex gap-2 mt-2">
                 <button
                   type="button"
@@ -300,22 +331,23 @@ https://www.girirajdigital.com/ecommerce-solution/`}
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => setIsSitemapModalOpen(false)}
-                className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isFetchingSitemap || !sitemapUrl.trim()}
-                onClick={handleFetchSitemap}
-                className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition disabled:opacity-50 flex items-center gap-1.5"
-              >
-                {isFetchingSitemap ? 'Crawling...' : 'Fetch URLs'}
-              </button>
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setIsSitemapModalOpen(false)}
+                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={isFetchingSitemap || !sitemapUrl.trim()}
+                  onClick={handleFetchSitemap}
+                  className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  {isFetchingSitemap ? 'Crawling...' : 'Fetch URLs'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

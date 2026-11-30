@@ -1,10 +1,11 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import { ToastProvider } from '@/components/ToastProvider';
 
 export const metadata: Metadata = {
-  title: 'PageSpeed QA Report Generator | Giriraj Digital Style',
+  title: 'PageSpeed QA Report Generator | Automated Performance Audit',
   description:
-    'Automate website performance QA audits via Google PageSpeed Insights and generate exact 12-column styled Excel (.xlsx) and Google Sheets reports matching Book.xlsx.',
+    'Automated Mobile & Desktop Google PageSpeed Insights auditing with ImgBB screenshots and styled Excel report exports.',
 };
 
 export default function RootLayout({
@@ -14,8 +15,8 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en">
-      <body className="antialiased bg-slate-100 text-slate-900 min-h-screen">
-        {children}
+      <body className="antialiased bg-slate-100 text-slate-900 min-h-screen overflow-x-hidden">
+        <ToastProvider>{children}</ToastProvider>
       </body>
     </html>
   );

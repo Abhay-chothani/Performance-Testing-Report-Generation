@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { PageAuditItem, ScreenType } from '@/lib/types';
+import { getItemDeviceReportUrl } from '@/lib/reportUrl';
 import { ExternalLink, Image as ImageIcon, RotateCw, Edit3, Check } from 'lucide-react';
 import { ScreenshotModal } from './ScreenshotModal';
 
@@ -55,9 +56,9 @@ export const ReportTable: React.FC<ReportTableProps> = ({
     });
   };
 
-  const getScoreCellStyle = (score: number | null) => {
-    if (score === null || score === undefined) {
-      return 'bg-slate-50 text-slate-400';
+  const getScoreCellStyle = (score: number | null, isLoading: boolean = false) => {
+    if (isLoading || score === null || score === undefined) {
+      return 'bg-slate-50 text-slate-400 font-normal';
     }
     if (score >= 90) {
       return 'bg-[#38761D] text-white font-bold';
@@ -83,10 +84,10 @@ export const ReportTable: React.FC<ReportTableProps> = ({
   }
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-300 shadow-sm overflow-hidden mb-12">
-      {/* Table Container with horizontal scroll */}
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-xs select-text font-sans">
+    <div className="bg-white rounded-2xl shadow-sm overflow-hidden mb-12">
+      {/* Table Container with smooth horizontal touch scroll */}
+      <div className="w-full overflow-x-auto overscroll-x-contain rounded-xl border border-slate-200 [-webkit-overflow-scrolling:touch]">
+        <table className="w-full min-w-[1150px] border-collapse text-xs select-text font-sans">
           {/* Exact Spreadsheet Header Row matching Book.xlsx Row 7 */}
           <thead>
             <tr className="bg-[#B7E1CD] text-black font-bold uppercase tracking-wider text-[11px] border-b border-black">
@@ -113,6 +114,27 @@ export const ReportTable: React.FC<ReportTableProps> = ({
               const isNameEditing = editingNameId === item.id;
               const hasError = item.status === 'error';
               const isItemRunning = item.status === 'running';
+
+              // Mobile states: independently updates as soon as Mobile check completes
+              const isMobileCompleted =
+                (item.mobile.status === 'completed' || (item.status === 'completed' && item.mobile.status !== 'error')) &&
+                item.mobile.performance !== null;
+              const isMobileRunning =
+                item.mobile.status === 'running' || (!isMobileCompleted && item.status === 'running' && item.mobile.status !== 'error');
+              const mScreenshotUrl = item.mobile.imgbbUrl || item.mobile.screenshotUrl;
+
+              // Desktop states: independently updates as soon as Desktop check completes
+              const isDesktopCompleted =
+                (item.desktop.status === 'completed' || (item.status === 'completed' && item.desktop.status !== 'error')) &&
+                item.desktop.performance !== null;
+              const isDesktopRunning =
+                item.desktop.status === 'running' || (!isDesktopCompleted && item.status === 'running' && item.desktop.status !== 'error');
+              const dScreenshotUrl = item.desktop.imgbbUrl || item.desktop.screenshotUrl;
+
+              // Row loading state (either Mobile or Desktop is auditing)
+              const isRowLoading = isMobileRunning || isDesktopRunning;
+              const mobileReportUrl = getItemDeviceReportUrl(item, 'mobile');
+              const desktopReportUrl = getItemDeviceReportUrl(item, 'desktop');
 
               return (
                 <React.Fragment key={item.id || idx}>
@@ -198,55 +220,90 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                     {/* 5. Performance */}
                     <td
                       className={`border border-black px-2 py-2 text-center align-middle text-sm transition-all ${getScoreCellStyle(
-                        item.mobile.performance
+                        item.mobile.performance,
+                        isMobileRunning
                       )}`}
                     >
-                      {item.mobile.performance !== null ? item.mobile.performance : isItemRunning ? '...' : '-'}
+                      {isMobileRunning ? '...' : item.mobile.performance !== null ? item.mobile.performance : '-'}
                     </td>
 
                     {/* 6. Accessibility */}
                     <td
                       className={`border border-black px-2 py-2 text-center align-middle text-sm transition-all ${getScoreCellStyle(
-                        item.mobile.accessibility
+                        item.mobile.accessibility,
+                        isMobileRunning
                       )}`}
                     >
-                      {item.mobile.accessibility !== null ? item.mobile.accessibility : isItemRunning ? '...' : '-'}
+                      {isMobileRunning ? '...' : item.mobile.accessibility !== null ? item.mobile.accessibility : '-'}
                     </td>
 
                     {/* 7. Best Practices */}
                     <td
                       className={`border border-black px-2 py-2 text-center align-middle text-sm transition-all ${getScoreCellStyle(
-                        item.mobile.bestPractices
+                        item.mobile.bestPractices,
+                        isMobileRunning
                       )}`}
                     >
-                      {item.mobile.bestPractices !== null ? item.mobile.bestPractices : isItemRunning ? '...' : '-'}
+                      {isMobileRunning ? '...' : item.mobile.bestPractices !== null ? item.mobile.bestPractices : '-'}
                     </td>
 
                     {/* 8. SEO */}
                     <td
                       className={`border border-black px-2 py-2 text-center align-middle text-sm transition-all ${getScoreCellStyle(
-                        item.mobile.seo
+                        item.mobile.seo,
+                        isMobileRunning
                       )}`}
                     >
-                      {item.mobile.seo !== null ? item.mobile.seo : isItemRunning ? '...' : '-'}
+                      {isMobileRunning ? '...' : item.mobile.seo !== null ? item.mobile.seo : '-'}
                     </td>
 
                     {/* 9. Total Blocking Time (ms) */}
                     <td className="border border-black px-3 py-2 text-right font-mono font-medium text-slate-800 align-middle">
-                      {item.mobile.totalBlockingTime !== null ? `${item.mobile.totalBlockingTime}` : isItemRunning ? '...' : '-'}
+                      {isMobileRunning ? '...' : item.mobile.totalBlockingTime !== null ? `${item.mobile.totalBlockingTime}` : '-'}
                     </td>
 
-                    {/* 10. Links (Screenshot preview) */}
-                    <td className="border border-black px-3 py-2 align-middle">
-                      {item.mobile.screenshotUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => openScreenshot(item, 'Mobile')}
-                          className="text-blue-600 hover:text-blue-800 underline flex items-center gap-1.5 font-medium group"
-                        >
-                          <ImageIcon className="w-3.5 h-3.5 text-blue-500 group-hover:scale-110 transition" />
-                          <span className="truncate max-w-[150px]">View Screenshot</span>
-                        </button>
+                    {/* 10. Links (ImgBB screenshot link) */}
+                    <td className="border border-black px-3 py-2 align-middle max-w-[200px]">
+                      {mScreenshotUrl && isMobileCompleted ? (
+                        mScreenshotUrl === 'Upload failed' ? (
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-red-600 font-medium text-[11px]">Upload failed</span>
+                            {item.mobile.screenshotDataUri && (
+                              <button
+                                type="button"
+                                onClick={() => openScreenshot(item, 'Mobile')}
+                                className="text-slate-400 hover:text-blue-600 p-0.5 shrink-0 transition"
+                                title="Preview screenshot modal"
+                              >
+                                <ImageIcon className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5">
+                            <a
+                              href={mScreenshotUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-blue-600 hover:text-blue-800 underline truncate block text-[11px] font-mono"
+                              title={mScreenshotUrl}
+                            >
+                              {mScreenshotUrl}
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => openScreenshot(item, 'Mobile')}
+                              className="text-slate-400 hover:text-blue-600 p-0.5 shrink-0 transition"
+                              title="Preview screenshot modal"
+                            >
+                              <ImageIcon className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )
+                      ) : isMobileRunning ? (
+                        <span className="text-amber-600 font-medium italic text-[11px] flex items-center gap-1">
+                          <RotateCw className="w-3 h-3 animate-spin" /> Generating...
+                        </span>
                       ) : (
                         <span className="text-slate-400 italic text-[11px]">-</span>
                       )}
@@ -254,18 +311,22 @@ export const ReportTable: React.FC<ReportTableProps> = ({
 
                     {/* 11. Link for Detail Description */}
                     <td className="border border-black px-3 py-2 align-middle max-w-[240px]">
-                      {item.mobile.reportUrl ? (
+                      {isMobileCompleted && mobileReportUrl ? (
                         <a
-                          href={item.mobile.reportUrl}
+                          href={mobileReportUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-blue-600 hover:text-blue-800 underline truncate block text-[11px] font-mono"
-                          title={item.mobile.reportUrl}
+                          title={mobileReportUrl}
                         >
-                          {item.mobile.reportUrl}
+                          {mobileReportUrl}
                         </a>
+                      ) : isMobileRunning ? (
+                        <span className="text-amber-600 font-medium italic text-[11px] flex items-center gap-1">
+                          <RotateCw className="w-3 h-3 animate-spin" /> Generating...
+                        </span>
                       ) : (
-                        <span className="text-slate-400">-</span>
+                        <span className="text-slate-400 italic text-[11px]">-</span>
                       )}
                     </td>
 
@@ -288,12 +349,12 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                       >
                         <button
                           type="button"
-                          disabled={isAuditing}
+                          disabled={Boolean(isRowLoading)}
                           onClick={() => onReauditUrl(item.pageUrl, item.id)}
-                          className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition disabled:opacity-40"
-                          title="Re-audit this URL"
+                          className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={isRowLoading ? 'Re-auditing in progress...' : 'Re-audit this URL'}
                         >
-                          <RotateCw className="w-3.5 h-3.5" />
+                          <RotateCw className={`w-3.5 h-3.5 ${isRowLoading ? 'animate-spin text-emerald-600' : ''}`} />
                         </button>
                       </td>
                     )}
@@ -318,55 +379,90 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                     {/* 5. Performance */}
                     <td
                       className={`border border-black px-2 py-2 text-center align-middle text-sm transition-all ${getScoreCellStyle(
-                        item.desktop.performance
+                        item.desktop.performance,
+                        isDesktopRunning
                       )}`}
                     >
-                      {item.desktop.performance !== null ? item.desktop.performance : isItemRunning ? '...' : '-'}
+                      {isDesktopRunning ? '...' : item.desktop.performance !== null ? item.desktop.performance : '-'}
                     </td>
 
                     {/* 6. Accessibility */}
                     <td
                       className={`border border-black px-2 py-2 text-center align-middle text-sm transition-all ${getScoreCellStyle(
-                        item.desktop.accessibility
+                        item.desktop.accessibility,
+                        isDesktopRunning
                       )}`}
                     >
-                      {item.desktop.accessibility !== null ? item.desktop.accessibility : isItemRunning ? '...' : '-'}
+                      {isDesktopRunning ? '...' : item.desktop.accessibility !== null ? item.desktop.accessibility : '-'}
                     </td>
 
                     {/* 7. Best Practices */}
                     <td
                       className={`border border-black px-2 py-2 text-center align-middle text-sm transition-all ${getScoreCellStyle(
-                        item.desktop.bestPractices
+                        item.desktop.bestPractices,
+                        isDesktopRunning
                       )}`}
                     >
-                      {item.desktop.bestPractices !== null ? item.desktop.bestPractices : isItemRunning ? '...' : '-'}
+                      {isDesktopRunning ? '...' : item.desktop.bestPractices !== null ? item.desktop.bestPractices : '-'}
                     </td>
 
                     {/* 8. SEO */}
                     <td
                       className={`border border-black px-2 py-2 text-center align-middle text-sm transition-all ${getScoreCellStyle(
-                        item.desktop.seo
+                        item.desktop.seo,
+                        isDesktopRunning
                       )}`}
                     >
-                      {item.desktop.seo !== null ? item.desktop.seo : isItemRunning ? '...' : '-'}
+                      {isDesktopRunning ? '...' : item.desktop.seo !== null ? item.desktop.seo : '-'}
                     </td>
 
                     {/* 9. Total Blocking Time (ms) */}
                     <td className="border border-black px-3 py-2 text-right font-mono font-medium text-slate-800 align-middle">
-                      {item.desktop.totalBlockingTime !== null ? `${item.desktop.totalBlockingTime}` : isItemRunning ? '...' : '-'}
+                      {isDesktopRunning ? '...' : item.desktop.totalBlockingTime !== null ? `${item.desktop.totalBlockingTime}` : '-'}
                     </td>
 
-                    {/* 10. Links (Screenshot preview) */}
-                    <td className="border border-black px-3 py-2 align-middle">
-                      {item.desktop.screenshotUrl ? (
-                        <button
-                          type="button"
-                          onClick={() => openScreenshot(item, 'Desktop')}
-                          className="text-blue-600 hover:text-blue-800 underline flex items-center gap-1.5 font-medium group"
-                        >
-                          <ImageIcon className="w-3.5 h-3.5 text-blue-500 group-hover:scale-110 transition" />
-                          <span className="truncate max-w-[150px]">View Screenshot</span>
-                        </button>
+                    {/* 10. Links (ImgBB screenshot link) */}
+                    <td className="border border-black px-3 py-2 align-middle max-w-[200px]">
+                      {dScreenshotUrl && isDesktopCompleted ? (
+                        dScreenshotUrl === 'Upload failed' ? (
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-red-600 font-medium text-[11px]">Upload failed</span>
+                            {item.desktop.screenshotDataUri && (
+                              <button
+                                type="button"
+                                onClick={() => openScreenshot(item, 'Desktop')}
+                                className="text-slate-400 hover:text-blue-600 p-0.5 shrink-0 transition"
+                                title="Preview screenshot modal"
+                              >
+                                <ImageIcon className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5">
+                            <a
+                              href={dScreenshotUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-blue-600 hover:text-blue-800 underline truncate block text-[11px] font-mono"
+                              title={dScreenshotUrl}
+                            >
+                              {dScreenshotUrl}
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => openScreenshot(item, 'Desktop')}
+                              className="text-slate-400 hover:text-blue-600 p-0.5 shrink-0 transition"
+                              title="Preview screenshot modal"
+                            >
+                              <ImageIcon className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )
+                      ) : isDesktopRunning ? (
+                        <span className="text-amber-600 font-medium italic text-[11px] flex items-center gap-1">
+                          <RotateCw className="w-3 h-3 animate-spin" /> Generating...
+                        </span>
                       ) : (
                         <span className="text-slate-400 italic text-[11px]">-</span>
                       )}
@@ -374,18 +470,22 @@ export const ReportTable: React.FC<ReportTableProps> = ({
 
                     {/* 11. Link for Detail Description */}
                     <td className="border border-black px-3 py-2 align-middle max-w-[240px]">
-                      {item.desktop.reportUrl ? (
+                      {isDesktopCompleted && desktopReportUrl ? (
                         <a
-                          href={item.desktop.reportUrl}
+                          href={desktopReportUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="text-blue-600 hover:text-blue-800 underline truncate block text-[11px] font-mono"
-                          title={item.desktop.reportUrl}
+                          title={desktopReportUrl}
                         >
-                          {item.desktop.reportUrl}
+                          {desktopReportUrl}
                         </a>
+                      ) : isDesktopRunning ? (
+                        <span className="text-amber-600 font-medium italic text-[11px] flex items-center gap-1">
+                          <RotateCw className="w-3 h-3 animate-spin" /> Generating...
+                        </span>
                       ) : (
-                        <span className="text-slate-400">-</span>
+                        <span className="text-slate-400 italic text-[11px]">-</span>
                       )}
                     </td>
 

@@ -1,13 +1,61 @@
 import { execFile } from 'child_process';
 import path from 'path';
 import fs from 'fs';
-import { saveScreenshot } from './screenshotStore';
+import { uploadBase64ToImgbb, deriveSlug, cleanBase64 } from './imgbb';
+import { buildUnifiedPageSpeedReportUrl, normalizeDeviceReportUrl } from './reportUrl';
+
+interface PlaywrightPacerState {
+  active: number;
+  lastStartMs: number;
+  queue: Array<() => void>;
+  rateLimitedUntil: number;
+}
+
+const globalForPlaywright = globalThis as unknown as { __pwPacer?: PlaywrightPacerState };
+if (!globalForPlaywright.__pwPacer) {
+  globalForPlaywright.__pwPacer = { active: 0, lastStartMs: 0, queue: [], rateLimitedUntil: 0 };
+}
+
+async function withPlaywrightSlot<T>(fn: () => Promise<T>): Promise<T> {
+  const state = globalForPlaywright.__pwPacer!;
+  await new Promise<void>((resolve) => {
+    const tryStart = () => {
+      if (state.active < 2) {
+        state.active++;
+        resolve();
+      } else {
+        state.queue.push(tryStart);
+      }
+    };
+    tryStart();
+  });
+
+  try {
+    const now = Date.now();
+    const waitMs = Math.max(0, state.lastStartMs + 1500 - now);
+    state.lastStartMs = now + waitMs;
+    if (waitMs > 0) {
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+    return await fn();
+  } finally {
+    state.active = Math.max(0, state.active - 1);
+    const next = state.queue.shift();
+    if (next) next();
+  }
+}
+
+export function isPlaywrightRateLimited(): boolean {
+  return Date.now() < (globalForPlaywright.__pwPacer?.rateLimitedUntil ?? 0);
+}
 
 export interface LiveAuditOutput {
   success: boolean;
   url: string;
   pageName: string;
+  reportUrl: string;
   error?: string;
+  rateLimited?: boolean;
   mobile: {
     performance: number;
     accessibility: number;
@@ -15,7 +63,9 @@ export interface LiveAuditOutput {
     seo: number;
     totalBlockingTime: number;
     reportUrl: string;
-    screenshotUrl?: string;
+    screenshotUrl: string;
+    imgbbUrl: string;
+    screenshotData?: string;
   };
   desktop: {
     performance: number;
@@ -24,86 +74,152 @@ export interface LiveAuditOutput {
     seo: number;
     totalBlockingTime: number;
     reportUrl: string;
-    screenshotUrl?: string;
+    screenshotUrl: string;
+    imgbbUrl: string;
+    screenshotData?: string;
   };
 }
 
-export async function runPlaywrightLiveAudit(targetUrl: string): Promise<LiveAuditOutput> {
-  return new Promise((resolve, reject) => {
-    const scriptPath = path.join(process.cwd(), 'run_pagespeed.py');
-    const uniqueId = `audit_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const tempOutputPath = path.join(process.cwd(), `.temp_${uniqueId}.json`);
+/**
+ * Opens actual live pagespeed.web.dev in headless Chromium,
+ * waits for scores and preview thumbnail to finish loading,
+ * captures the real screenshot, and uploads it to ImgBB.
+ */
+export async function runPlaywrightLiveAudit(
+  targetUrl: string,
+  strategy: 'mobile' | 'desktop' | 'both' = 'both'
+): Promise<LiveAuditOutput> {
+  if (isPlaywrightRateLimited()) {
+    throw new Error('pagespeed.web.dev temporarily rate-limited (429 cooldown)');
+  }
 
-    execFile(
-      'python',
-      ['-u', scriptPath, targetUrl, tempOutputPath],
-      {
-        timeout: 90000,
-        maxBuffer: 10 * 1024 * 1024,
-      },
-      (error, stdout, stderr) => {
-        try {
-          if (fs.existsSync(tempOutputPath)) {
-            const raw = fs.readFileSync(tempOutputPath, 'utf-8');
-            const data = JSON.parse(raw);
+  return withPlaywrightSlot(
+    () =>
+      new Promise((resolve, reject) => {
+        const scriptPath = path.join(process.cwd(), 'run_pagespeed.py');
+        const uniqueId = `audit_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+        const tempOutputPath = path.join(process.cwd(), `.temp_${uniqueId}.json`);
 
-            // Clean up temp file
+        execFile(
+          'python',
+          ['-u', scriptPath, targetUrl, tempOutputPath, strategy],
+          {
+            timeout: 180000,
+            maxBuffer: 20 * 1024 * 1024,
+          },
+          async (error, _stdout, stderr) => {
             try {
-              fs.unlinkSync(tempOutputPath);
-            } catch {
-              // ignore
-            }
+              if (fs.existsSync(tempOutputPath)) {
+                const raw = fs.readFileSync(tempOutputPath, 'utf-8');
+                const data = JSON.parse(raw);
 
-            if (data.success) {
-              const auditId = `audit-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
-              let mScreenUrl = `https://image.thum.io/get/width/1200/crop/800/${targetUrl}`;
-              let dScreenUrl = `https://image.thum.io/get/width/1200/crop/800/${targetUrl}`;
+                // Clean up temp file
+                try {
+                  fs.unlinkSync(tempOutputPath);
+                } catch {
+                  // ignore
+                }
 
-              if (data.mobile?.screenshotData) {
-                mScreenUrl = saveScreenshot(`${auditId}-mobile`, data.mobile.screenshotData);
+                if (data.rateLimited && globalForPlaywright.__pwPacer) {
+                  globalForPlaywright.__pwPacer.rateLimitedUntil = Date.now() + 60_000;
+                }
+
+                if (data.success) {
+                  const slug = deriveSlug(targetUrl);
+                  const wantMobile = strategy === 'mobile' || strategy === 'both';
+                  const wantDesktop = strategy === 'desktop' || strategy === 'both';
+
+                  // Upload real pagespeed.web.dev screenshots to ImgBB in parallel
+                  const [mImgbbUrl, dImgbbUrl] = await Promise.all([
+                    wantMobile && data.mobile?.screenshotData
+                      ? uploadBase64ToImgbb(
+                          data.mobile.screenshotData,
+                          `${slug}-mobile-${Date.now()}`
+                        )
+                          .then((u) => u.urlViewer || u.url || 'Upload failed')
+                          .catch((err) => {
+                            console.error('[LiveAuditor] Mobile ImgBB upload error:', err);
+                            return 'Upload failed';
+                          })
+                      : Promise.resolve('Upload failed'),
+                    wantDesktop && data.desktop?.screenshotData
+                      ? uploadBase64ToImgbb(
+                          data.desktop.screenshotData,
+                          `${slug}-desktop-${Date.now()}`
+                        )
+                          .then((u) => u.urlViewer || u.url || 'Upload failed')
+                          .catch((err) => {
+                            console.error('[LiveAuditor] Desktop ImgBB upload error:', err);
+                            return 'Upload failed';
+                          })
+                      : Promise.resolve('Upload failed'),
+                  ]);
+
+                  const mDataUri = data.mobile?.screenshotData
+                    ? `data:image/png;base64,${cleanBase64(data.mobile.screenshotData)}`
+                    : undefined;
+                  const dDataUri = data.desktop?.screenshotData
+                    ? `data:image/png;base64,${cleanBase64(data.desktop.screenshotData)}`
+                    : undefined;
+
+                  const baseReportUrl = data.reportUrl || buildUnifiedPageSpeedReportUrl(targetUrl);
+                  const mReportUrl = normalizeDeviceReportUrl(
+                    data.mobile?.reportUrl || baseReportUrl,
+                    targetUrl,
+                    'mobile'
+                  );
+                  const dReportUrl = normalizeDeviceReportUrl(
+                    data.desktop?.reportUrl || baseReportUrl,
+                    targetUrl,
+                    'desktop'
+                  );
+
+                  return resolve({
+                    success: true,
+                    url: targetUrl,
+                    pageName: data.pageName || 'Home page',
+                    reportUrl: baseReportUrl,
+                    mobile: {
+                      performance: data.mobile?.performance ?? 0,
+                      accessibility: data.mobile?.accessibility ?? 0,
+                      bestPractices: data.mobile?.bestPractices ?? 0,
+                      seo: data.mobile?.seo ?? 0,
+                      totalBlockingTime: data.mobile?.totalBlockingTime ?? 0,
+                      reportUrl: mReportUrl,
+                      screenshotUrl: mImgbbUrl,
+                      imgbbUrl: mImgbbUrl,
+                      screenshotData: mDataUri,
+                    },
+                    desktop: {
+                      performance: data.desktop?.performance ?? 0,
+                      accessibility: data.desktop?.accessibility ?? 0,
+                      bestPractices: data.desktop?.bestPractices ?? 0,
+                      seo: data.desktop?.seo ?? 0,
+                      totalBlockingTime: data.desktop?.totalBlockingTime ?? 0,
+                      reportUrl: dReportUrl,
+                      screenshotUrl: dImgbbUrl,
+                      imgbbUrl: dImgbbUrl,
+                      screenshotData: dDataUri,
+                    },
+                  });
+                }
+
+                return reject(new Error(data.error || 'Playwright PageSpeed audit returned no data'));
               }
-              if (data.desktop?.screenshotData) {
-                dScreenUrl = saveScreenshot(`${auditId}-desktop`, data.desktop.screenshotData);
+
+              if (error) {
+                try { if (fs.existsSync(tempOutputPath)) fs.unlinkSync(tempOutputPath); } catch {}
+                return reject(new Error(stderr || error.message || 'Audit failed'));
               }
 
-              return resolve({
-                success: true,
-                url: targetUrl,
-                pageName: data.pageName || 'Home page',
-                mobile: {
-                  performance: data.mobile.performance,
-                  accessibility: data.mobile.accessibility,
-                  bestPractices: data.mobile.bestPractices,
-                  seo: data.mobile.seo,
-                  totalBlockingTime: data.mobile.totalBlockingTime,
-                  reportUrl: data.mobile.reportUrl,
-                  screenshotUrl: mScreenUrl,
-                },
-                desktop: {
-                  performance: data.desktop.performance,
-                  accessibility: data.desktop.accessibility,
-                  bestPractices: data.desktop.bestPractices,
-                  seo: data.desktop.seo,
-                  totalBlockingTime: data.desktop.totalBlockingTime,
-                  reportUrl: data.desktop.reportUrl,
-                  screenshotUrl: dScreenUrl,
-                },
-              });
+              try { if (fs.existsSync(tempOutputPath)) fs.unlinkSync(tempOutputPath); } catch {}
+              reject(new Error('No audit output received'));
+            } catch (parseErr) {
+              try { if (fs.existsSync(tempOutputPath)) fs.unlinkSync(tempOutputPath); } catch {}
+              reject(parseErr);
             }
           }
-
-          if (error) {
-            try { if (fs.existsSync(tempOutputPath)) fs.unlinkSync(tempOutputPath); } catch {}
-            return reject(new Error(stderr || error.message || 'Audit failed'));
-          }
-
-          try { if (fs.existsSync(tempOutputPath)) fs.unlinkSync(tempOutputPath); } catch {}
-          reject(new Error('No audit output received'));
-        } catch (parseErr) {
-          try { if (fs.existsSync(tempOutputPath)) fs.unlinkSync(tempOutputPath); } catch {}
-          reject(parseErr);
-        }
-      }
-    );
-  });
+        );
+      })
+  );
 }

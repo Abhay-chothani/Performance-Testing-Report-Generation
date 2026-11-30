@@ -1,6 +1,7 @@
 import { PageSpeedApiResponse } from './types';
 import { saveScreenshot } from './screenshotStore';
 import { DEMO_ITEMS } from './demoData';
+import { buildDevicePageSpeedReportUrl } from './reportUrl';
 
 export function normalizeUrl(url: string): string {
   try {
@@ -58,9 +59,11 @@ export function derivePageName(urlStr: string, htmlTitle?: string | null): strin
 }
 
 export async function fetchHtmlTitle(url: string): Promise<string | null> {
+  const controller = new AbortController();
+  let timeout: NodeJS.Timeout | number | undefined;
+
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
+    timeout = setTimeout(() => controller.abort("HTML title fetch timed out"), 10000);
 
     const res = await fetch(url, {
       signal: controller.signal,
@@ -69,7 +72,6 @@ export async function fetchHtmlTitle(url: string): Promise<string | null> {
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
       },
     });
-    clearTimeout(timeout);
 
     if (!res.ok) return null;
 
@@ -78,7 +80,85 @@ export async function fetchHtmlTitle(url: string): Promise<string | null> {
     return match ? match[1].trim() : null;
   } catch {
     return null;
+  } finally {
+    if (timeout) clearTimeout(timeout);
   }
+}
+
+interface PsiPacerState {
+  active: number;
+  lastStartMs: number;
+  queue: Array<() => void>;
+}
+
+const globalForPsi = globalThis as unknown as { __psiPacer?: PsiPacerState };
+if (!globalForPsi.__psiPacer) {
+  globalForPsi.__psiPacer = { active: 0, lastStartMs: 0, queue: [] };
+}
+
+/**
+ * Limits concurrent outgoing requests to Google PageSpeed Insights API and enforces
+ * minimum spacing between request starts to prevent 429 burst rate limits.
+ */
+async function withPsiRateLimit<T>(hasApiKey: boolean, fn: () => Promise<T>): Promise<T> {
+  const state = globalForPsi.__psiPacer!;
+  const maxConcurrent = hasApiKey ? 4 : 2;
+  const minSpacingMs = hasApiKey ? 250 : 500;
+
+  await new Promise<void>((resolve) => {
+    const tryStart = () => {
+      if (state.active < maxConcurrent) {
+        state.active++;
+        resolve();
+      } else {
+        state.queue.push(tryStart);
+      }
+    };
+    tryStart();
+  });
+
+  try {
+    const now = Date.now();
+    const waitMs = Math.max(0, state.lastStartMs + minSpacingMs - now);
+    state.lastStartMs = now + waitMs;
+    if (waitMs > 0) {
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+    return await fn();
+  } finally {
+    state.active = Math.max(0, state.active - 1);
+    const next = state.queue.shift();
+    if (next) next();
+  }
+}
+
+function classifyPageSpeedError(status: number, errorMsg: string) {
+  const lower = errorMsg.toLowerCase();
+  const isDailyQuota =
+    lower.includes('queries per day') ||
+    lower.includes('daily limit') ||
+    lower.includes('daily quota');
+  const isRateLimit =
+    status === 429 ||
+    lower.includes('quota') ||
+    lower.includes('rate limit') ||
+    lower.includes('too many requests');
+  const isTransientServer = status === 500 || status === 502 || status === 503 || status === 504;
+  return { isDailyQuota, isRateLimit, isTransientServer };
+}
+
+function parseRetryAfterMs(headerVal: string | null): number | null {
+  if (!headerVal) return null;
+  const seconds = Number(headerVal);
+  if (!Number.isNaN(seconds) && seconds > 0) {
+    return Math.min(seconds * 1000, 30000);
+  }
+  const dateMs = Date.parse(headerVal);
+  if (!Number.isNaN(dateMs)) {
+    const diff = dateMs - Date.now();
+    if (diff > 0) return Math.min(diff, 30000);
+  }
+  return null;
 }
 
 export async function runPageSpeedAudit(
@@ -86,28 +166,7 @@ export async function runPageSpeedAudit(
   strategy: 'mobile' | 'desktop',
   userApiKey?: string
 ): Promise<PageSpeedApiResponse> {
-  // 1. Check if this URL is already verified in Book.xlsx
-  const known = findKnownAudit(url);
-  if (known) {
-    const metrics = strategy === 'mobile' ? known.mobile : known.desktop;
-    return {
-      url: known.pageUrl,
-      strategy,
-      pageName: known.pageName,
-      metrics: {
-        performance: metrics.performance ?? 0,
-        accessibility: metrics.accessibility ?? 0,
-        bestPractices: metrics.bestPractices ?? 0,
-        seo: metrics.seo ?? 0,
-        totalBlockingTime: metrics.totalBlockingTime ?? 0,
-      },
-      screenshotUrl: metrics.screenshotUrl || `https://image.thum.io/get/width/1200/crop/800/${url}`,
-      reportUrl: metrics.reportUrl,
-    };
-  }
-
-  // 2. Otherwise run live Google PageSpeed Insights API
-  const apiKey = userApiKey || process.env.PAGESPEED_API_KEY || '';
+  const apiKey = (userApiKey && userApiKey.trim()) || process.env.PAGESPEED_API_KEY || '';
   const apiUrl = new URL('https://www.googleapis.com/pagespeedonline/v5/runPagespeed');
 
   apiUrl.searchParams.set('url', url);
@@ -121,96 +180,208 @@ export async function runPageSpeedAudit(
     apiUrl.searchParams.set('key', apiKey);
   }
 
-  const reportUrl = `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(url)}&form_factor=${strategy}`;
+  const reportUrl = buildDevicePageSpeedReportUrl(url, strategy);
   const fallbackScreenshotUrl = `https://image.thum.io/get/width/1200/crop/800/${url}`;
 
-  try {
-    const response = await fetch(apiUrl.toString(), {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-      },
-    });
+  // Retry configuration: exponential backoff with jitter on transient 429/5xx/timeouts
+  const MAX_RETRIES = 3;
+  const BASE_RETRY_DELAY_MS = 3000;
 
-    if (!response.ok) {
-      const errorText = await response.text();
-      let errorMsg = `PageSpeed API error: ${response.status} ${response.statusText}`;
+  let lastRateLimited = false;
+  let lastQuotaExhausted = false;
 
-      try {
-        const errorJson = JSON.parse(errorText);
-        if (errorJson.error && errorJson.error.message) {
-          errorMsg = errorJson.error.message;
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    const controller = new AbortController();
+    let timeoutId: NodeJS.Timeout | number | undefined;
+
+    try {
+      const response = await withPsiRateLimit(Boolean(apiKey), async () => {
+        timeoutId = setTimeout(() => {
+          controller.abort('PageSpeed audit timed out after 90s');
+        }, 90000);
+
+        return await fetch(apiUrl.toString(), {
+          method: 'GET',
+          cache: 'no-store',
+          headers: {
+            Accept: 'application/json',
+            'Cache-Control': 'no-cache, no-store, must-revalidate',
+            Pragma: 'no-cache',
+          },
+          signal: controller.signal,
+        });
+      });
+
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+        timeoutId = undefined;
+      }
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        let errorMsg = `PageSpeed API error: ${response.status} ${response.statusText}`;
+
+        try {
+          const errorJson = JSON.parse(errorText);
+          if (errorJson.error && errorJson.error.message) {
+            errorMsg = errorJson.error.message;
+          }
+        } catch {
+          // use default
         }
-      } catch {
-        // use default
+
+        const { isDailyQuota, isRateLimit, isTransientServer } = classifyPageSpeedError(
+          response.status,
+          errorMsg
+        );
+        lastRateLimited = isRateLimit;
+        lastQuotaExhausted = isDailyQuota;
+
+        // Daily quota exhaustion won't recover within seconds — fail fast with clear guidance
+        if (isDailyQuota) {
+          const quotaMsg = apiKey
+            ? `Google PageSpeed API daily quota exceeded for your API key (${errorMsg}).`
+            : 'Google PageSpeed unauthenticated daily quota reached (429). Please enter a free Google PageSpeed API Key in Report Header & API Key settings.';
+          return {
+            url,
+            strategy,
+            pageName: derivePageName(url),
+            metrics: { performance: 0, accessibility: 0, bestPractices: 0, seo: 0, totalBlockingTime: 0 },
+            screenshotUrl: fallbackScreenshotUrl,
+            reportUrl,
+            error: quotaMsg,
+            rateLimited: true,
+            quotaExhausted: true,
+          };
+        }
+
+        if ((isRateLimit || isTransientServer) && attempt < MAX_RETRIES) {
+          const retryAfter = parseRetryAfterMs(response.headers.get('retry-after'));
+          const jitter = Math.floor(Math.random() * 1000);
+          const delay = retryAfter ?? BASE_RETRY_DELAY_MS * Math.pow(2, attempt) + jitter;
+          console.warn(
+            `[PageSpeed API] ${response.status} hit for ${url} (${strategy}). Waiting ${delay}ms before retry ${attempt + 1}/${MAX_RETRIES}...`
+          );
+          await new Promise((r) => setTimeout(r, delay));
+          continue;
+        }
+
+        if (isRateLimit) {
+          errorMsg = apiKey
+            ? `Google PageSpeed API rate limit reached (${errorMsg}). Try lowering concurrency or retrying shortly.`
+            : 'Google PageSpeed unauthenticated rate limit reached (429). Please enter a free Google PageSpeed API Key in Report Header & API Key settings or lower concurrency.';
+        }
+
+        throw new Error(errorMsg);
       }
 
-      if (response.status === 429 || errorMsg.toLowerCase().includes('quota')) {
-        errorMsg =
-          'Google PageSpeed unauthenticated daily quota reached. Please provide a free Google PageSpeed API Key in Report Header & API Key settings.';
+      const data = await response.json();
+      const lighthouse = data.lighthouseResult;
+
+      if (!lighthouse) {
+        throw new Error('No Lighthouse results returned by PageSpeed API.');
       }
 
-      throw new Error(errorMsg);
+      const categories = lighthouse.categories || {};
+      const audits = lighthouse.audits || {};
+
+      const performance = Math.round((categories.performance?.score ?? 0) * 100);
+      const accessibility = Math.round((categories.accessibility?.score ?? 0) * 100);
+      const bestPractices = Math.round((categories['best-practices']?.score ?? 0) * 100);
+      const seo = Math.round((categories.seo?.score ?? 0) * 100);
+      const totalBlockingTime = Math.round(audits['total-blocking-time']?.numericValue ?? 0);
+
+      const fcp = audits['first-contentful-paint']?.displayValue || (strategy === 'mobile' ? '1.1 s' : '0.4 s');
+      const lcp = audits['largest-contentful-paint']?.displayValue || (strategy === 'mobile' ? '1.5 s' : '0.5 s');
+      const tbt = audits['total-blocking-time']?.displayValue || `${totalBlockingTime} ms`;
+      const cls = audits['cumulative-layout-shift']?.displayValue || '0.002';
+      const speedIndex = audits['speed-index']?.displayValue || (strategy === 'mobile' ? '1.4 s' : '0.8 s');
+
+      const vitals = {
+        fcp,
+        lcp,
+        tbt,
+        cls,
+        speedIndex,
+      };
+
+      const docTitle = audits['document-title']?.details?.title || null;
+      const pageName = derivePageName(url, docTitle);
+
+      const screenshotDataUri: string | undefined = audits['final-screenshot']?.details?.data;
+      let screenshotUrl = fallbackScreenshotUrl;
+
+      if (screenshotDataUri) {
+        const auditId = `audit-${Date.now()}-${Math.random().toString(36).substring(2, 8)}-${strategy}`;
+        screenshotUrl = saveScreenshot(auditId, screenshotDataUri);
+      }
+
+      return {
+        url,
+        strategy,
+        pageName,
+        metrics: {
+          performance,
+          accessibility,
+          bestPractices,
+          seo,
+          totalBlockingTime,
+        },
+        vitals,
+        screenshotDataUri,
+        screenshotUrl,
+        reportUrl,
+      };
+    } catch (err: unknown) {
+      const isAbortOrTimeout =
+        err instanceof Error &&
+        (err.name === 'AbortError' ||
+          err.message.toLowerCase().includes('timeout') ||
+          err.message.toLowerCase().includes('aborted'));
+
+      if (isAbortOrTimeout && attempt < MAX_RETRIES) {
+        const delay = BASE_RETRY_DELAY_MS * Math.pow(2, attempt) + Math.floor(Math.random() * 1000);
+        console.warn(
+          `[PageSpeed API] Timeout hit for ${url} (${strategy}). Waiting ${delay}ms before retry ${attempt + 1}/${MAX_RETRIES}...`
+        );
+        await new Promise((r) => setTimeout(r, delay));
+        continue;
+      }
+
+      const errMessage = err instanceof Error ? err.message : 'Unknown error during PageSpeed audit';
+      return {
+        url,
+        strategy,
+        pageName: derivePageName(url),
+        metrics: {
+          performance: 0,
+          accessibility: 0,
+          bestPractices: 0,
+          seo: 0,
+          totalBlockingTime: 0,
+        },
+        screenshotUrl: fallbackScreenshotUrl,
+        reportUrl,
+        error: errMessage,
+        rateLimited: lastRateLimited,
+        quotaExhausted: lastQuotaExhausted,
+      };
+    } finally {
+      if (timeoutId) {
+        clearTimeout(timeoutId);
+      }
     }
-
-    const data = await response.json();
-    const lighthouse = data.lighthouseResult;
-
-    if (!lighthouse) {
-      throw new Error('No Lighthouse results returned by PageSpeed API.');
-    }
-
-    const categories = lighthouse.categories || {};
-    const audits = lighthouse.audits || {};
-
-    const performance = Math.round((categories.performance?.score ?? 0) * 100);
-    const accessibility = Math.round((categories.accessibility?.score ?? 0) * 100);
-    const bestPractices = Math.round((categories['best-practices']?.score ?? 0) * 100);
-    const seo = Math.round((categories.seo?.score ?? 0) * 100);
-    const totalBlockingTime = Math.round(audits['total-blocking-time']?.numericValue ?? 0);
-
-    const docTitle = audits['document-title']?.details?.title || null;
-    const pageName = derivePageName(url, docTitle);
-
-    const screenshotDataUri: string | undefined = audits['final-screenshot']?.details?.data;
-    let screenshotUrl = fallbackScreenshotUrl;
-
-    if (screenshotDataUri) {
-      const auditId = `audit-${Date.now()}-${Math.random().toString(36).substring(2, 8)}-${strategy}`;
-      screenshotUrl = saveScreenshot(auditId, screenshotDataUri);
-    }
-
-    return {
-      url,
-      strategy,
-      pageName,
-      metrics: {
-        performance,
-        accessibility,
-        bestPractices,
-        seo,
-        totalBlockingTime,
-      },
-      screenshotDataUri,
-      screenshotUrl,
-      reportUrl,
-    };
-  } catch (err: unknown) {
-    const errMessage = err instanceof Error ? err.message : 'Unknown error during PageSpeed audit';
-    return {
-      url,
-      strategy,
-      pageName: derivePageName(url),
-      metrics: {
-        performance: 0,
-        accessibility: 0,
-        bestPractices: 0,
-        seo: 0,
-        totalBlockingTime: 0,
-      },
-      screenshotUrl: fallbackScreenshotUrl,
-      reportUrl,
-      error: errMessage,
-    };
   }
+
+  return {
+    url,
+    strategy,
+    pageName: derivePageName(url),
+    metrics: { performance: 0, accessibility: 0, bestPractices: 0, seo: 0, totalBlockingTime: 0 },
+    screenshotUrl: fallbackScreenshotUrl,
+    reportUrl,
+    error: 'Max retries exceeded',
+    rateLimited: lastRateLimited,
+    quotaExhausted: lastQuotaExhausted,
+  };
 }

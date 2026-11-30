@@ -1,0 +1,40 @@
+[
+  {
+    "id": "schedule_default_gd",
+    "name": "Giriraj Digital Monthly QA",
+    "urls": [
+      "https://www.girirajdigital.com/",
+      "https://www.girirajdigital.com/services/product-engineering/",
+      "https://www.girirajdigital.com/ecommerce-solution/",
+      "https://www.girirajdigital.com/services/web-application-development/",
+      "https://www.girirajdigital.com/services/dedicated-development-center/",
+      "https://www.girirajdigital.com/services/quality-assurance/",
+      "https://www.girirajdigital.com/umbraco-developer/",
+      "https://www.girirajdigital.com/asp-net-development-company/",
+      "https://www.girirajdigital.com/asp-net-core-development/",
+      "https://www.girirajdigital.com/hire-sitecore-developers/",
+      "https://www.girirajdigital.com/react-js-development-company/"
+    ],
+    "dayOfMonth": 1,
+    "timeOfDay": "09:00",
+    "timezone": "Asia/Kolkata (IST)",
+    "status": "active",
+    "notificationEmail": "abhay.chothani@girirajdigital.com",
+    "createdAt": "2026-11-30T11:07:07.571Z",
+    "updatedAt": "2026-11-30T11:07:07.593Z"
+  },
+  {
+    "id": "test_sched_instant",
+    "name": "Giriraj Digital QA Test Run",
+    "urls": [
+      "https://www.girirajdigital.com/"
+    ],
+    "dayOfMonth": 1,
+    "timeOfDay": "09:00",
+    "timezone": "Asia/Kolkata (IST)",
+    "status": "active",
+    "lastRunAt": "2026-11-23T10:37:35.984Z",
+    "nextRunAt": "2026-12-23T10:37:35.984Z",
+    "updatedAt": "2026-11-23T10:37:36.148Z"
+  }
+]

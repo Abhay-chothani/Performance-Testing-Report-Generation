@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { PageAuditItem, ReportMetadata } from './types';
+import { getItemDeviceReportUrl } from './reportUrl';
 
 export const HEADER_BG_COLOR = 'FFB7E1CD'; // Light mint/teal
 export const GREEN_BG_COLOR = 'FF38761D';  // Google Lighthouse 90-100 green
@@ -207,28 +208,40 @@ export async function generateExcelWorkbook(
     mRow.getCell(9).alignment = { horizontal: 'right', vertical: 'middle' };
     mRow.getCell(9).border = thinBorder;
 
-    // Links (Screenshot)
-    if (item.mobile.screenshotUrl) {
-      mRow.getCell(10).value = {
-        text: item.mobile.screenshotUrl,
-        hyperlink: item.mobile.screenshotUrl,
-      };
-      mRow.getCell(10).font = { underline: true, color: { argb: 'FF0000FF' } };
+    // Links (ImgBB Screenshot URL)
+    const mImgbbUrl = item.mobile.imgbbUrl || item.mobile.screenshotUrl;
+    const isMobileDone = (item.status === 'completed' || item.mobile.status === 'completed') && item.mobile.performance !== null;
+
+    if (mImgbbUrl && isMobileDone) {
+      if (mImgbbUrl === 'Upload failed' || !mImgbbUrl.startsWith('http')) {
+        mRow.getCell(10).value = mImgbbUrl;
+        mRow.getCell(10).font = { name: 'Calibri', size: 10, color: { argb: 'FFFF0000' } };
+      } else {
+        mRow.getCell(10).value = {
+          text: mImgbbUrl,
+          hyperlink: mImgbbUrl,
+        };
+        mRow.getCell(10).font = { name: 'Calibri', size: 10, underline: true, color: { argb: 'FF0000FF' } };
+      }
     } else {
-      mRow.getCell(10).value = '';
+      mRow.getCell(10).value = item.status === 'running' || item.mobile.status === 'running' ? 'Generating...' : '';
+      mRow.getCell(10).font = { name: 'Calibri', size: 10 };
     }
     mRow.getCell(10).alignment = { horizontal: 'left', vertical: 'middle' };
     mRow.getCell(10).border = thinBorder;
 
-    // Link for Detail Description
-    if (item.mobile.reportUrl) {
+    const mobileReportUrl = getItemDeviceReportUrl(item, 'mobile');
+
+    // Link for Detail Description (only populated after report completes)
+    if (mobileReportUrl && isMobileDone) {
       mRow.getCell(11).value = {
-        text: item.mobile.reportUrl,
-        hyperlink: item.mobile.reportUrl,
+        text: mobileReportUrl,
+        hyperlink: mobileReportUrl,
       };
-      mRow.getCell(11).font = { underline: true, color: { argb: 'FF0000FF' } };
+      mRow.getCell(11).font = { name: 'Calibri', size: 10, underline: true, color: { argb: 'FF0000FF' } };
     } else {
-      mRow.getCell(11).value = '';
+      mRow.getCell(11).value = item.status === 'running' || item.mobile.status === 'running' ? 'Generating...' : '';
+      mRow.getCell(11).font = { name: 'Calibri', size: 10 };
     }
     mRow.getCell(11).alignment = { horizontal: 'left', vertical: 'middle' };
     mRow.getCell(11).border = thinBorder;
@@ -283,28 +296,40 @@ export async function generateExcelWorkbook(
     dRow.getCell(9).alignment = { horizontal: 'right', vertical: 'middle' };
     dRow.getCell(9).border = thinBorder;
 
-    // Links (Screenshot)
-    if (item.desktop.screenshotUrl) {
-      dRow.getCell(10).value = {
-        text: item.desktop.screenshotUrl,
-        hyperlink: item.desktop.screenshotUrl,
-      };
-      dRow.getCell(10).font = { underline: true, color: { argb: 'FF0000FF' } };
+    // Links (ImgBB Screenshot URL)
+    const dImgbbUrl = item.desktop.imgbbUrl || item.desktop.screenshotUrl;
+    const isDesktopDone = (item.status === 'completed' || item.desktop.status === 'completed') && item.desktop.performance !== null;
+
+    if (dImgbbUrl && isDesktopDone) {
+      if (dImgbbUrl === 'Upload failed' || !dImgbbUrl.startsWith('http')) {
+        dRow.getCell(10).value = dImgbbUrl;
+        dRow.getCell(10).font = { name: 'Calibri', size: 10, color: { argb: 'FFFF0000' } };
+      } else {
+        dRow.getCell(10).value = {
+          text: dImgbbUrl,
+          hyperlink: dImgbbUrl,
+        };
+        dRow.getCell(10).font = { name: 'Calibri', size: 10, underline: true, color: { argb: 'FF0000FF' } };
+      }
     } else {
-      dRow.getCell(10).value = '';
+      dRow.getCell(10).value = item.status === 'running' || item.desktop.status === 'running' ? 'Generating...' : '';
+      dRow.getCell(10).font = { name: 'Calibri', size: 10 };
     }
     dRow.getCell(10).alignment = { horizontal: 'left', vertical: 'middle' };
     dRow.getCell(10).border = thinBorder;
 
-    // Link for Detail Description
-    if (item.desktop.reportUrl) {
+    const desktopReportUrl = getItemDeviceReportUrl(item, 'desktop');
+
+    // Link for Detail Description (only populated after report completes)
+    if (desktopReportUrl && isDesktopDone) {
       dRow.getCell(11).value = {
-        text: item.desktop.reportUrl,
-        hyperlink: item.desktop.reportUrl,
+        text: desktopReportUrl,
+        hyperlink: desktopReportUrl,
       };
-      dRow.getCell(11).font = { underline: true, color: { argb: 'FF0000FF' } };
+      dRow.getCell(11).font = { name: 'Calibri', size: 10, underline: true, color: { argb: 'FF0000FF' } };
     } else {
-      dRow.getCell(11).value = '';
+      dRow.getCell(11).value = item.status === 'running' || item.desktop.status === 'running' ? 'Generating...' : '';
+      dRow.getCell(11).font = { name: 'Calibri', size: 10 };
     }
     dRow.getCell(11).alignment = { horizontal: 'left', vertical: 'middle' };
     dRow.getCell(11).border = thinBorder;

@@ -1,4 +1,5 @@
 import { PageAuditItem, ReportMetadata } from './types';
+import { getItemDeviceReportUrl } from './reportUrl';
 
 function getScoreInlineStyle(score: number | null): string {
   if (score === null || score === undefined) return '';
@@ -48,6 +49,13 @@ export async function copyForGoogleSheets(
 
   // Data rows
   items.forEach((item) => {
+    const isMobileDone = (item.status === 'completed' || item.mobile.status === 'completed') && item.mobile.performance !== null;
+    const isDesktopDone = (item.status === 'completed' || item.desktop.status === 'completed') && item.desktop.performance !== null;
+    const mImgbb = isMobileDone ? (item.mobile.imgbbUrl || item.mobile.screenshotUrl) : '';
+    const dImgbb = isDesktopDone ? (item.desktop.imgbbUrl || item.desktop.screenshotUrl) : '';
+    const mReport = isMobileDone ? getItemDeviceReportUrl(item, 'mobile') : '';
+    const dReport = isDesktopDone ? getItemDeviceReportUrl(item, 'desktop') : '';
+
     // Mobile row
     html += `
       <tr>
@@ -60,8 +68,8 @@ export async function copyForGoogleSheets(
         <td style="${cellBorder} ${getScoreInlineStyle(item.mobile.bestPractices)}">${item.mobile.bestPractices ?? ''}</td>
         <td style="${cellBorder} ${getScoreInlineStyle(item.mobile.seo)}">${item.mobile.seo ?? ''}</td>
         <td style="${cellBorder} text-align: right;">${item.mobile.totalBlockingTime ?? ''}</td>
-        <td style="${cellBorder}">${item.mobile.screenshotUrl ? `<a href="${item.mobile.screenshotUrl}">${item.mobile.screenshotUrl}</a>` : ''}</td>
-        <td style="${cellBorder}">${item.mobile.reportUrl ? `<a href="${item.mobile.reportUrl}">${item.mobile.reportUrl}</a>` : ''}</td>
+        <td style="${cellBorder}">${mImgbb ? `<a href="${mImgbb}">${mImgbb}</a>` : ''}</td>
+        <td style="${cellBorder}">${mReport ? `<a href="${mReport}">${mReport}</a>` : ''}</td>
         <td style="${cellBorder}">${item.mobile.comment || ''}</td>
       </tr>
       <tr>
@@ -72,8 +80,8 @@ export async function copyForGoogleSheets(
         <td style="${cellBorder} ${getScoreInlineStyle(item.desktop.bestPractices)}">${item.desktop.bestPractices ?? ''}</td>
         <td style="${cellBorder} ${getScoreInlineStyle(item.desktop.seo)}">${item.desktop.seo ?? ''}</td>
         <td style="${cellBorder} text-align: right;">${item.desktop.totalBlockingTime ?? ''}</td>
-        <td style="${cellBorder}">${item.desktop.screenshotUrl ? `<a href="${item.desktop.screenshotUrl}">${item.desktop.screenshotUrl}</a>` : ''}</td>
-        <td style="${cellBorder}">${item.desktop.reportUrl ? `<a href="${item.desktop.reportUrl}">${item.desktop.reportUrl}</a>` : ''}</td>
+        <td style="${cellBorder}">${dImgbb ? `<a href="${dImgbb}">${dImgbb}</a>` : ''}</td>
+        <td style="${cellBorder}">${dReport ? `<a href="${dReport}">${dReport}</a>` : ''}</td>
         <td style="${cellBorder}">${item.desktop.comment || ''}</td>
       </tr>
     `;
@@ -106,6 +114,13 @@ export async function copyForGoogleSheets(
   ];
 
   items.forEach((item) => {
+    const isMobileDone = (item.status === 'completed' || item.mobile.status === 'completed') && item.mobile.performance !== null;
+    const isDesktopDone = (item.status === 'completed' || item.desktop.status === 'completed') && item.desktop.performance !== null;
+    const mImgbb = isMobileDone ? (item.mobile.imgbbUrl || item.mobile.screenshotUrl || '') : '';
+    const dImgbb = isDesktopDone ? (item.desktop.imgbbUrl || item.desktop.screenshotUrl || '') : '';
+    const mReport = isMobileDone ? getItemDeviceReportUrl(item, 'mobile') : '';
+    const dReport = isDesktopDone ? getItemDeviceReportUrl(item, 'desktop') : '';
+
     tsvLines.push(
       [
         item.srNoMobile,
@@ -117,8 +132,8 @@ export async function copyForGoogleSheets(
         item.mobile.bestPractices ?? '',
         item.mobile.seo ?? '',
         item.mobile.totalBlockingTime ?? '',
-        item.mobile.screenshotUrl ?? '',
-        item.mobile.reportUrl ?? '',
+        mImgbb,
+        mReport,
         item.mobile.comment ?? '',
       ].join('\t')
     );
@@ -133,8 +148,8 @@ export async function copyForGoogleSheets(
         item.desktop.bestPractices ?? '',
         item.desktop.seo ?? '',
         item.desktop.totalBlockingTime ?? '',
-        item.desktop.screenshotUrl ?? '',
-        item.desktop.reportUrl ?? '',
+        dImgbb,
+        dReport,
         item.desktop.comment ?? '',
       ].join('\t')
     );

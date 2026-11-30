@@ -1,26 +1,64 @@
 'use client';
 
-import React, { useState, useRef, useMemo } from 'react';
+import React, { useState, useRef, useMemo, useEffect } from 'react';
 import { AuditHeader } from '@/components/AuditHeader';
 import { UrlInputSection } from '@/components/UrlInputSection';
 import { AuditProgress } from '@/components/AuditProgress';
 import { ReportStats } from '@/components/ReportStats';
 import { ExportToolbar } from '@/components/ExportToolbar';
 import { ReportTable } from '@/components/ReportTable';
-import { DEFAULT_METADATA, DEMO_ITEMS, DEMO_URLS } from '@/lib/demoData';
-import { PageAuditItem, ReportMetadata, BatchProgress, ScreenType } from '@/lib/types';
+import { MonthlyScheduleModal } from '@/components/MonthlyScheduleModal';
+import { MonthlyReportHistoryModal } from '@/components/MonthlyReportHistoryModal';
+import { DEFAULT_METADATA, DEMO_ITEMS } from '@/lib/demoData';
+import {
+  PageAuditItem,
+  ReportMetadata,
+  BatchProgress,
+  ScreenType,
+  SavedReportSnapshot,
+} from '@/lib/types';
+import { runWorkerPool } from '@/lib/concurrencyQueue';
+import { auditPageWithRetry } from '@/lib/auditEngine';
+import { History, ArrowLeft, Key, AlertTriangle, RotateCw, ExternalLink } from 'lucide-react';
 
 export default function HomePage() {
   const [metadata, setMetadata] = useState<ReportMetadata>(DEFAULT_METADATA);
   const [apiKey, setApiKey] = useState<string>('');
   const [urlsText, setUrlsText] = useState<string>('https://www.girirajdigital.com/');
+  const [concurrency, setConcurrency] = useState<number>(1); // Default: 1 URL at a time (safe against 429)
   const [items, setItems] = useState<PageAuditItem[]>([]);
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [filterScore, setFilterScore] = useState<'all' | 'needs-work' | 'critical'>('all');
+  const [rateLimitBanner, setRateLimitBanner] = useState<string | null>(null);
+
+  // Persist Google PageSpeed API key in localStorage
+  useEffect(() => {
+    try {
+      const savedKey = window.localStorage.getItem('gd_pagespeed_api_key');
+      if (savedKey) setApiKey(savedKey);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const handleApiKeyChange = (newKey: string) => {
+    setApiKey(newKey);
+    try {
+      if (newKey.trim()) {
+        window.localStorage.setItem('gd_pagespeed_api_key', newKey.trim());
+      } else {
+        window.localStorage.removeItem('gd_pagespeed_api_key');
+      }
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   const [progress, setProgress] = useState<BatchProgress>({
     total: 0,
     completed: 0,
+    activeCount: 0,
+    activeUrls: [],
     current: 0,
     currentUrl: '',
     currentStrategy: '',
@@ -31,13 +69,49 @@ export default function HomePage() {
   const [isAuditing, setIsAuditing] = useState(false);
   const cancelRequestedRef = useRef(false);
 
+  // Modal States
+  const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
+  const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
+  const [historyCount, setHistoryCount] = useState<number>(0);
+
+  // Active Historical Snapshot View
+  const [viewingHistoricalReport, setViewingHistoricalReport] = useState<{
+    name: string;
+    monthYear: string;
+    runDate: string;
+  } | null>(null);
+
+  // Fetch initial history count
+  useEffect(() => {
+    fetch('/api/reports')
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.reports) {
+          setHistoryCount(data.reports.length);
+        }
+      })
+      .catch((err) => console.warn('Could not load reports count:', err));
+  }, []);
+
+  // Parse URLs currently in textarea
+  const extractedUrls = useMemo(() => {
+    return urlsText
+      .split(/[\r\n,]+/)
+      .map((u) => u.trim())
+      .filter((u) => u.length > 0 && !u.startsWith('#'));
+  }, [urlsText]);
+
   // Load the pre-audited demo report from Book.xlsx
   const handleLoadDemoReport = () => {
+    setViewingHistoricalReport(null);
+    setRateLimitBanner(null);
     setItems(DEMO_ITEMS);
     setMetadata(DEFAULT_METADATA);
     setProgress({
       total: DEMO_ITEMS.length,
       completed: DEMO_ITEMS.length,
+      activeCount: 0,
+      activeUrls: [],
       current: DEMO_ITEMS.length,
       currentUrl: '',
       currentStrategy: '',
@@ -46,14 +120,16 @@ export default function HomePage() {
     });
   };
 
-  // Run Batch PageSpeed Audit
+  // Run Batch PageSpeed Audit with Concurrent Worker Pool & Live Independent Updates
   const handleRunAudit = async (urls: string[]) => {
     if (urls.length === 0 || isAuditing) return;
 
     cancelRequestedRef.current = false;
     setIsAuditing(true);
+    setViewingHistoricalReport(null);
+    setRateLimitBanner(null);
 
-    // Initialize items with pending state
+    // Initialize all items with pending status
     const initialItems: PageAuditItem[] = urls.map((u, idx) => {
       const srMobile = idx * 2 + 1;
       const srDesktop = idx * 2 + 2;
@@ -72,7 +148,8 @@ export default function HomePage() {
           seo: null,
           totalBlockingTime: null,
           screenshotUrl: null,
-          reportUrl: `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(u)}&form_factor=mobile`,
+          imgbbUrl: null,
+          reportUrl: '',
           comment: '',
           status: 'pending',
         },
@@ -84,7 +161,8 @@ export default function HomePage() {
           seo: null,
           totalBlockingTime: null,
           screenshotUrl: null,
-          reportUrl: `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(u)}&form_factor=desktop`,
+          imgbbUrl: null,
+          reportUrl: '',
           comment: '',
           status: 'pending',
         },
@@ -97,6 +175,8 @@ export default function HomePage() {
     setProgress({
       total,
       completed: 0,
+      activeCount: Math.min(concurrency, total),
+      activeUrls: urls.slice(0, concurrency),
       current: 1,
       currentUrl: urls[0],
       currentStrategy: 'both',
@@ -104,161 +184,160 @@ export default function HomePage() {
       status: 'running',
     });
 
-    // Process sequentially with polite delay to respect API quotas
-    for (let i = 0; i < total; i++) {
-      if (cancelRequestedRef.current) {
-        setProgress((prev) => ({ ...prev, status: 'cancelled' }));
-        break;
-      }
+    // Run Concurrent Worker Pool
+    await runWorkerPool<string, PageAuditItem>({
+      items: urls,
+      concurrency,
+      isCancelled: () => cancelRequestedRef.current,
+      onItemStart: (currentUrl, idx, activeCount, activeUrls) => {
+        const itemId = initialItems[idx].id;
+        // Mark both Mobile & Desktop running for this row
+        setItems((prev) =>
+          prev.map((item) =>
+            item.id === itemId
+              ? {
+                  ...item,
+                  status: 'running',
+                  mobile: { ...item.mobile, status: 'running' },
+                  desktop: { ...item.desktop, status: 'running' },
+                }
+              : item
+          )
+        );
 
-      const currentUrl = urls[i];
-      const itemId = initialItems[i].id;
+        setProgress((prev) => ({
+          ...prev,
+          activeCount,
+          activeUrls,
+          current: idx + 1,
+          currentUrl,
+          status: 'running',
+        }));
+      },
+      task: async (currentUrl, idx) => {
+        const itemId = initialItems[idx].id;
 
-      // Mark current item running
-      setItems((prev) =>
-        prev.map((item) => (item.id === itemId ? { ...item, status: 'running' } : item))
-      );
+        const auditRes = await auditPageWithRetry(currentUrl, apiKey, 2, 3000);
 
-      setProgress({
-        total,
-        completed: i,
-        current: i + 1,
-        currentUrl,
-        currentStrategy: 'both',
-        percentage: Math.round((i / total) * 100),
-        status: 'running',
-      });
-
-      try {
-        const res = await fetch('/api/pagespeed', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ url: currentUrl, strategy: 'both', apiKey }),
-        });
-
-        const data = await res.json();
-
-        if (!res.ok || data.error) {
-          throw new Error(data.error || 'Failed to complete audit');
+        if (auditRes.rateLimited || auditRes.quotaExhausted) {
+          setRateLimitBanner(
+            auditRes.errorMessage ||
+              'Google PageSpeed API 429 rate limit / daily quota reached. Please add a free Google PageSpeed API key below and retry.'
+          );
         }
-
-        const mMetrics = data.mobile?.metrics || {};
-        const dMetrics = data.desktop?.metrics || {};
 
         setItems((prev) =>
           prev.map((item) => {
             if (item.id !== itemId) return item;
             return {
               ...item,
-              pageName: data.pageName || item.pageName,
-              status: 'completed',
-              mobile: {
-                screenType: 'Mobile',
-                performance: mMetrics.performance ?? 0,
-                accessibility: mMetrics.accessibility ?? 0,
-                bestPractices: mMetrics.bestPractices ?? 0,
-                seo: mMetrics.seo ?? 0,
-                totalBlockingTime: mMetrics.totalBlockingTime ?? 0,
-                screenshotUrl: data.mobile?.screenshotUrl || `https://image.thum.io/get/width/1200/crop/800/${currentUrl}`,
-                screenshotDataUri: data.mobile?.screenshotDataUri,
-                reportUrl: data.mobile?.reportUrl || `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(currentUrl)}&form_factor=mobile`,
-                comment: '',
-                status: 'completed',
-              },
-              desktop: {
-                screenType: 'Desktop',
-                performance: dMetrics.performance ?? 0,
-                accessibility: dMetrics.accessibility ?? 0,
-                bestPractices: dMetrics.bestPractices ?? 0,
-                seo: dMetrics.seo ?? 0,
-                totalBlockingTime: dMetrics.totalBlockingTime ?? 0,
-                screenshotUrl: data.desktop?.screenshotUrl || `https://image.thum.io/get/width/1200/crop/800/${currentUrl}`,
-                screenshotDataUri: data.desktop?.screenshotDataUri,
-                reportUrl: data.desktop?.reportUrl || `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(currentUrl)}&form_factor=desktop`,
-                comment: '',
-                status: 'completed',
-              },
+              pageName: auditRes.pageName || item.pageName,
+              reportUrl: auditRes.reportUrl,
+              mobile: auditRes.mobile,
+              desktop: auditRes.desktop,
+              status: auditRes.success ? 'completed' : 'error',
+              errorMessage: auditRes.errorMessage,
             };
           })
         );
-      } catch (err: unknown) {
-        const errorMsg = err instanceof Error ? err.message : 'Audit failed';
-        setItems((prev) =>
-          prev.map((item) =>
-            item.id === itemId
-              ? {
-                  ...item,
-                  status: 'error',
-                  errorMessage: errorMsg,
-                  pageName: 'Error Loading',
-                }
-              : item
-          )
-        );
-      }
 
-      // Small 400ms delay between audits
-      if (i < total - 1) {
-        await new Promise((r) => setTimeout(r, 400));
-      }
-    }
+        return initialItems[idx];
+      },
+      onItemComplete: (_url, _idx, _result, completedCount, totalCount, activeCount) => {
+        setProgress((prev) => ({
+          ...prev,
+          completed: completedCount,
+          activeCount,
+          percentage: Math.round((completedCount / totalCount) * 100),
+          status: completedCount >= totalCount ? 'completed' : 'running',
+        }));
+      },
+      onItemError: (_url, _idx, _err, completedCount, totalCount) => {
+        setProgress((prev) => ({
+          ...prev,
+          completed: completedCount,
+          percentage: Math.round((completedCount / totalCount) * 100),
+        }));
+      },
+    });
 
     setIsAuditing(false);
-    setProgress((prev) => {
-      if (prev.status === 'cancelled') return prev;
-      return {
-        ...prev,
-        completed: total,
-        current: total,
-        percentage: 100,
-        status: 'completed',
-      };
-    });
+    setProgress((prev) => ({
+      ...prev,
+      completed: total,
+      activeCount: 0,
+      activeUrls: [],
+      percentage: 100,
+      status: cancelRequestedRef.current ? 'cancelled' : 'completed',
+    }));
   };
 
-  // Re-audit an individual item
+  // Re-audit an individual item independently without blocking or resetting other rows
   const handleReauditUrl = async (url: string, itemId: string) => {
+    // 1. Immediately reset ONLY this specific row to loading
     setItems((prev) =>
-      prev.map((item) => (item.id === itemId ? { ...item, status: 'running' } : item))
+      prev.map((item) =>
+        item.id === itemId
+          ? {
+              ...item,
+              status: 'running',
+              errorMessage: undefined,
+              mobile: {
+                ...item.mobile,
+                performance: null,
+                accessibility: null,
+                bestPractices: null,
+                seo: null,
+                totalBlockingTime: null,
+                screenshotUrl: null,
+                imgbbUrl: null,
+                reportUrl: '',
+                status: 'running',
+              },
+              desktop: {
+                ...item.desktop,
+                performance: null,
+                accessibility: null,
+                bestPractices: null,
+                seo: null,
+                totalBlockingTime: null,
+                screenshotUrl: null,
+                imgbbUrl: null,
+                reportUrl: '',
+                status: 'running',
+              },
+            }
+          : item
+      )
     );
 
     try {
-      const res = await fetch('/api/pagespeed', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url, strategy: 'both', apiKey }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Audit failed');
+      const auditRes = await auditPageWithRetry(url, apiKey, 2, 3000);
+
+      if (auditRes.rateLimited || auditRes.quotaExhausted) {
+        setRateLimitBanner(
+          auditRes.errorMessage ||
+            'Google PageSpeed API 429 rate limit / daily quota reached. Please add a free Google PageSpeed API key below and retry.'
+        );
+      }
 
       setItems((prev) =>
         prev.map((item) => {
           if (item.id !== itemId) return item;
           return {
             ...item,
-            pageName: data.pageName || item.pageName,
-            status: 'completed',
-            errorMessage: undefined,
+            pageName: auditRes.pageName || item.pageName,
+            reportUrl: auditRes.reportUrl,
             mobile: {
-              ...item.mobile,
-              performance: data.mobile?.metrics?.performance ?? 0,
-              accessibility: data.mobile?.metrics?.accessibility ?? 0,
-              bestPractices: data.mobile?.metrics?.bestPractices ?? 0,
-              seo: data.mobile?.metrics?.seo ?? 0,
-              totalBlockingTime: data.mobile?.metrics?.totalBlockingTime ?? 0,
-              screenshotUrl: data.mobile?.screenshotUrl,
-              screenshotDataUri: data.mobile?.screenshotDataUri,
+              ...auditRes.mobile,
+              comment: item.mobile.comment || auditRes.mobile.comment,
             },
             desktop: {
-              ...item.desktop,
-              performance: data.desktop?.metrics?.performance ?? 0,
-              accessibility: data.desktop?.metrics?.accessibility ?? 0,
-              bestPractices: data.desktop?.metrics?.bestPractices ?? 0,
-              seo: data.desktop?.metrics?.seo ?? 0,
-              totalBlockingTime: data.desktop?.metrics?.totalBlockingTime ?? 0,
-              screenshotUrl: data.desktop?.screenshotUrl,
-              screenshotDataUri: data.desktop?.screenshotDataUri,
+              ...auditRes.desktop,
+              comment: item.desktop.comment || auditRes.desktop.comment,
             },
+            status: auditRes.success ? 'completed' : 'error',
+            errorMessage: auditRes.errorMessage,
           };
         })
       );
@@ -266,7 +345,15 @@ export default function HomePage() {
       const msg = err instanceof Error ? err.message : 'Re-audit failed';
       setItems((prev) =>
         prev.map((item) =>
-          item.id === itemId ? { ...item, status: 'error', errorMessage: msg } : item
+          item.id === itemId
+            ? {
+                ...item,
+                status: 'error',
+                errorMessage: msg,
+                mobile: { ...item.mobile, status: 'error' },
+                desktop: { ...item.desktop, status: 'error' },
+              }
+            : item
         )
       );
     }
@@ -299,9 +386,13 @@ export default function HomePage() {
   const handleClearAll = () => {
     if (confirm('Clear all audit results?')) {
       setItems([]);
+      setViewingHistoricalReport(null);
+      setRateLimitBanner(null);
       setProgress({
         total: 0,
         completed: 0,
+        activeCount: 0,
+        activeUrls: [],
         current: 0,
         currentUrl: '',
         currentStrategy: '',
@@ -311,7 +402,55 @@ export default function HomePage() {
     }
   };
 
-  // Filter items
+  const failedItemsCount = useMemo(
+    () =>
+      items.filter(
+        (i) => i.status === 'error' || i.mobile.status === 'error' || i.desktop.status === 'error'
+      ).length,
+    [items]
+  );
+
+  const handleRetryFailedUrls = async () => {
+    const failed = items.filter(
+      (i) => i.status === 'error' || i.mobile.status === 'error' || i.desktop.status === 'error'
+    );
+    if (failed.length === 0 || isAuditing) return;
+    setRateLimitBanner(null);
+    for (const item of failed) {
+      await handleReauditUrl(item.pageUrl, item.id);
+    }
+  };
+
+  // View a Saved Historical Report
+  const handleViewHistoricalReport = (snapshot: SavedReportSnapshot) => {
+    setItems(snapshot.items);
+    setMetadata(snapshot.metadata || DEFAULT_METADATA);
+    setViewingHistoricalReport({
+      name: snapshot.reportName,
+      monthYear: snapshot.monthYear,
+      runDate: snapshot.runDate,
+    });
+    setIsHistoryModalOpen(false);
+    setProgress({
+      total: snapshot.items.length,
+      completed: snapshot.items.length,
+      activeCount: 0,
+      activeUrls: [],
+      current: snapshot.items.length,
+      currentUrl: '',
+      currentStrategy: '',
+      percentage: 100,
+      status: 'completed',
+    });
+  };
+
+  // When a report is generated via "Run Scheduled Audit Now"
+  const handleReportGenerated = (snapshot: SavedReportSnapshot) => {
+    setHistoryCount((prev) => prev + 1);
+    handleViewHistoricalReport(snapshot);
+  };
+
+  // Filter items by search and score
   const filteredItems = useMemo(() => {
     let result = items;
 
@@ -343,29 +482,133 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900 flex flex-col font-sans">
-      {/* Top Header with branding & metadata accordion */}
+      {/* Top Header with branding, schedule & history buttons */}
       <AuditHeader
         metadata={metadata}
         onMetadataChange={setMetadata}
         apiKey={apiKey}
-        onApiKeyChange={setApiKey}
+        onApiKeyChange={handleApiKeyChange}
+        onOpenSchedule={() => setIsScheduleModalOpen(true)}
+        onOpenHistory={() => setIsHistoryModalOpen(true)}
+        historyCount={historyCount}
       />
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Input Section */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8">
+        {/* Historical Report Viewing Banner */}
+        {viewingHistoricalReport && (
+          <div className="bg-gradient-to-r from-teal-900 to-slate-900 border border-teal-700/60 text-white rounded-2xl p-4 mb-6 shadow-lg flex flex-col sm:flex-row items-center justify-between gap-3 animate-in fade-in">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-teal-500/20 border border-teal-500/40 flex items-center justify-center text-teal-300">
+                <History className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] uppercase font-bold tracking-wider text-teal-400">
+                    Viewing Saved Monthly Snapshot
+                  </span>
+                  <span className="text-xs px-2 py-0.5 rounded-full font-bold bg-teal-500/30 text-teal-200 border border-teal-400/40">
+                    {viewingHistoricalReport.monthYear}
+                  </span>
+                </div>
+                <h3 className="font-bold text-sm text-slate-100">{viewingHistoricalReport.name}</h3>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsHistoryModalOpen(true)}
+                className="px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
+              >
+                Other Months
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setViewingHistoricalReport(null);
+                  handleLoadDemoReport();
+                }}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-xl bg-white text-slate-900 hover:bg-slate-100 transition shadow-sm"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Return to Live Audit</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Input Section with Parallel Concurrency Selector */}
         <UrlInputSection
           urlsText={urlsText}
           onUrlsTextChange={setUrlsText}
           onRunAudit={handleRunAudit}
           onLoadDemoReport={handleLoadDemoReport}
           isRunning={isAuditing}
+          concurrency={concurrency}
+          onConcurrencyChange={setConcurrency}
         />
 
-        {/* Live Progress Bar */}
+        {/* Live Parallel Progress Bar */}
         <AuditProgress progress={progress} onCancel={handleCancelAudit} />
 
-        {/* Aggregate Stats Summary */}
+        {/* 429 Rate Limit / Quota Alert Banner with inline API Key entry & Retry */}
+        {rateLimitBanner && (
+          <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 sm:p-5 mb-6 shadow-sm">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-300 flex items-center justify-center text-amber-700 shrink-0 mt-0.5">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-amber-950">
+                    Google PageSpeed Insights Rate Limit / Quota Reached (HTTP 429)
+                  </h3>
+                  <p className="text-xs text-amber-900 mt-1">{rateLimitBanner}</p>
+                  <p className="text-[11px] text-amber-800 mt-1.5">
+                    Google limits unauthenticated requests per IP. Enter a free{' '}
+                    <a
+                      href="https://developers.google.com/speed/docs/insights/v5/get-started"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline font-semibold inline-flex items-center gap-0.5 hover:text-amber-950"
+                    >
+                      Google PageSpeed Insights API Key (25,000 free queries/day)
+                      <ExternalLink className="w-3 h-3" />
+                    </a>{' '}
+                    or switch Concurrency to <strong>1 Sequential</strong>.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
+                <div className="relative">
+                  <Key className="w-3.5 h-3.5 text-amber-600 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="password"
+                    value={apiKey}
+                    onChange={(e) => handleApiKeyChange(e.target.value)}
+                    placeholder="Paste Google PageSpeed API Key..."
+                    className="w-full sm:w-64 pl-8 pr-3 py-2 text-base sm:text-xs font-mono bg-white border border-amber-300 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                {failedItemsCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={isAuditing}
+                    onClick={handleRetryFailedUrls}
+                    className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-amber-600 hover:bg-amber-700 text-white shadow-sm transition disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" />
+                    <span>Retry Failed ({failedItemsCount})</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Aggregate Stats Summary (updates dynamically in real time) */}
         <ReportStats items={items} />
 
         {/* Export Toolbar (Search, Filter, Export Excel, Copy Google Sheets) */}
@@ -381,7 +624,7 @@ export default function HomePage() {
           />
         )}
 
-        {/* Exact Spreadsheet Table (2 rows per URL, 12 columns) */}
+        {/* Exact Spreadsheet Table (2 rows per URL, 12 columns, live loading states) */}
         <ReportTable
           items={filteredItems}
           onCommentChange={handleCommentChange}
@@ -391,11 +634,27 @@ export default function HomePage() {
         />
       </main>
 
+      {/* Monthly Schedule Configuration Panel Modal */}
+      <MonthlyScheduleModal
+        isOpen={isScheduleModalOpen}
+        onClose={() => setIsScheduleModalOpen(false)}
+        currentUrls={extractedUrls}
+        apiKey={apiKey}
+        onReportGenerated={handleReportGenerated}
+      />
+
+      {/* Monthly Report History Drawer/Modal */}
+      <MonthlyReportHistoryModal
+        isOpen={isHistoryModalOpen}
+        onClose={() => setIsHistoryModalOpen(false)}
+        onViewReport={handleViewHistoricalReport}
+      />
+
       {/* Footer */}
       <footer className="bg-white border-t border-slate-200 py-6 text-center text-xs text-slate-500">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>
-            <strong>PageSpeed QA Report Generator</strong> — Styled for Google Sheets &amp; Microsoft Excel
+            <strong>PageSpeed QA Report Generator</strong> — Parallel Execution &amp; Automated Monthly Scheduler
           </span>
           <span className="font-mono text-slate-400">
             Compliant with Book.xlsx exact schema &amp; Lighthouse rules

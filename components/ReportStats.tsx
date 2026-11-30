@@ -11,26 +11,34 @@ interface ReportStatsProps {
 export const ReportStats: React.FC<ReportStatsProps> = ({ items }) => {
   if (items.length === 0) return null;
 
-  const completedItems = items.filter((i) => i.status === 'completed' || (i.mobile.performance !== null));
-  if (completedItems.length === 0) return null;
+  // Include any item that has at least one finished device check (mobile or desktop)
+  // Recalculates in real time as soon as any device audit completes
+  const validMobileItems = items.filter(
+    (i) => i.mobile.performance !== null && !isNaN(i.mobile.performance)
+  );
+  const validDesktopItems = items.filter(
+    (i) => i.desktop.performance !== null && !isNaN(i.desktop.performance)
+  );
 
-  const calcAvg = (getter: (item: PageAuditItem) => number | null): number => {
-    const vals = completedItems.map(getter).filter((v): v is number => v !== null && !isNaN(v));
+  if (validMobileItems.length === 0 && validDesktopItems.length === 0) return null;
+
+  const calcAvg = (itemsList: PageAuditItem[], getter: (item: PageAuditItem) => number | null): number => {
+    const vals = itemsList.map(getter).filter((v): v is number => v !== null && !isNaN(v));
     if (vals.length === 0) return 0;
     return Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
   };
 
-  const avgMobilePerf = calcAvg((i) => i.mobile.performance);
-  const avgDesktopPerf = calcAvg((i) => i.desktop.performance);
-  const avgMobileAcc = calcAvg((i) => i.mobile.accessibility);
-  const avgDesktopAcc = calcAvg((i) => i.desktop.accessibility);
-  const avgMobileBP = calcAvg((i) => i.mobile.bestPractices);
-  const avgDesktopBP = calcAvg((i) => i.desktop.bestPractices);
-  const avgMobileSEO = calcAvg((i) => i.mobile.seo);
-  const avgDesktopSEO = calcAvg((i) => i.desktop.seo);
+  const avgMobilePerf = calcAvg(validMobileItems, (i) => i.mobile.performance);
+  const avgDesktopPerf = calcAvg(validDesktopItems, (i) => i.desktop.performance);
+  const avgMobileAcc = calcAvg(validMobileItems, (i) => i.mobile.accessibility);
+  const avgDesktopAcc = calcAvg(validDesktopItems, (i) => i.desktop.accessibility);
+  const avgMobileBP = calcAvg(validMobileItems, (i) => i.mobile.bestPractices);
+  const avgDesktopBP = calcAvg(validDesktopItems, (i) => i.desktop.bestPractices);
+  const avgMobileSEO = calcAvg(validMobileItems, (i) => i.mobile.seo);
+  const avgDesktopSEO = calcAvg(validDesktopItems, (i) => i.desktop.seo);
 
-  const avgMobileTBT = calcAvg((i) => i.mobile.totalBlockingTime);
-  const avgDesktopTBT = calcAvg((i) => i.desktop.totalBlockingTime);
+  const avgMobileTBT = calcAvg(validMobileItems, (i) => i.mobile.totalBlockingTime);
+  const avgDesktopTBT = calcAvg(validDesktopItems, (i) => i.desktop.totalBlockingTime);
 
   // Score badge color helper
   const getScoreBadge = (score: number) => {
@@ -44,18 +52,26 @@ export const ReportStats: React.FC<ReportStatsProps> = ({ items }) => {
   let warnCount = 0;
   let poorCount = 0;
 
-  completedItems.forEach((item) => {
-    [item.mobile.performance, item.desktop.performance].forEach((s) => {
-      if (s !== null) {
-        if (s >= 90) goodCount++;
-        else if (s >= 50) warnCount++;
-        else poorCount++;
-      }
-    });
+  validMobileItems.forEach((item) => {
+    const s = item.mobile.performance;
+    if (s !== null) {
+      if (s >= 90) goodCount++;
+      else if (s >= 50) warnCount++;
+      else poorCount++;
+    }
+  });
+
+  validDesktopItems.forEach((item) => {
+    const s = item.desktop.performance;
+    if (s !== null) {
+      if (s >= 90) goodCount++;
+      else if (s >= 50) warnCount++;
+      else poorCount++;
+    }
   });
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
       {/* 1. Mobile Performance Card */}
       <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex flex-col justify-between">
         <div className="flex items-center justify-between mb-3">
@@ -143,10 +159,10 @@ export const ReportStats: React.FC<ReportStatsProps> = ({ items }) => {
         <div>
           <span className="text-xs uppercase tracking-wider text-slate-400 font-bold">QA Scope</span>
           <div className="text-3xl font-extrabold text-white mt-1">
-            {completedItems.length} <span className="text-sm font-normal text-slate-400">Pages</span>
+            {Math.max(validMobileItems.length, validDesktopItems.length)} <span className="text-sm font-normal text-slate-400">Pages</span>
           </div>
           <div className="text-xs text-emerald-400 mt-1 font-medium">
-            {completedItems.length * 2} Device Audits Generated
+            {validMobileItems.length + validDesktopItems.length} Device Audits Completed
           </div>
         </div>
         <div className="text-[11px] text-slate-400 border-t border-slate-700/80 pt-2 mt-3 flex items-center justify-between">

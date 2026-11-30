@@ -1,5 +1,13 @@
 export type ScreenType = 'Mobile' | 'Desktop';
 
+export interface CoreWebVitals {
+  fcp?: string;
+  lcp?: string;
+  tbt?: string;
+  cls?: string;
+  speedIndex?: string;
+}
+
 export interface AuditMetrics {
   screenType: ScreenType;
   performance: number | null;
@@ -7,8 +15,10 @@ export interface AuditMetrics {
   bestPractices: number | null;
   seo: number | null;
   totalBlockingTime: number | null;
+  vitals?: CoreWebVitals;
   screenshotUrl: string | null;
   screenshotDataUri?: string | null;
+  imgbbUrl?: string | null;
   reportUrl: string;
   comment: string;
   status: 'pending' | 'running' | 'completed' | 'error';
@@ -22,6 +32,7 @@ export interface PageAuditItem {
   srNoDesktop: number;
   pageName: string;
   pageUrl: string;
+  reportUrl?: string;
   mobile: AuditMetrics;
   desktop: AuditMetrics;
   status: 'pending' | 'running' | 'completed' | 'error';
@@ -47,18 +58,71 @@ export interface PageSpeedApiResponse {
     seo: number;
     totalBlockingTime: number;
   };
+  vitals?: CoreWebVitals;
   screenshotDataUri?: string;
   screenshotUrl: string;
+  imgbbUrl?: string;
   reportUrl: string;
   error?: string;
+  rateLimited?: boolean;
+  quotaExhausted?: boolean;
 }
 
 export interface BatchProgress {
   total: number;
   completed: number;
+  activeCount?: number;
+  activeUrls?: string[];
   current: number;
   currentUrl: string;
   currentStrategy: string;
   percentage: number;
   status: 'idle' | 'running' | 'paused' | 'completed' | 'cancelled';
+}
+
+export type DayOfMonthOption = number | 'last';
+
+export interface MonthlySchedule {
+  id: string;
+  name: string;
+  urls: string[];
+  dayOfMonth: DayOfMonthOption;
+  timeOfDay: string; // e.g. "09:00"
+  timezone: string; // e.g. "Asia/Kolkata (IST)"
+  status: 'active' | 'paused';
+  notificationEmail?: string;
+  webhookUrl?: string;
+  lastRunAt?: string;
+  nextRunAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SavedReportSnapshot {
+  id: string;
+  scheduleId?: string;
+  scheduleName?: string;
+  reportName: string;
+  monthYear: string; // e.g. "November 2026"
+  runDate: string; // ISO string
+  totalUrls: number;
+  totalAudits: number;
+  avgMobilePerformance: number;
+  avgDesktopPerformance: number;
+  avgMobileAccessibility: number;
+  avgDesktopAccessibility: number;
+  avgMobileBestPractices: number;
+  avgDesktopBestPractices: number;
+  avgMobileSeo: number;
+  avgDesktopSeo: number;
+  avgMobileTbt: number;
+  avgDesktopTbt: number;
+  metadata: ReportMetadata;
+  items: PageAuditItem[];
+  status: 'completed' | 'partial' | 'error';
+  // Calculated trends vs previous month for history display
+  trends?: {
+    mobilePerformanceDiff: number;
+    desktopPerformanceDiff: number;
+  };
 }

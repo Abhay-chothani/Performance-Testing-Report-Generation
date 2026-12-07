@@ -1,8 +1,8 @@
 import { AuditMetrics, ScreenType } from './types';
 import {
   buildUnifiedPageSpeedReportUrl,
-  buildDevicePageSpeedReportUrl,
   normalizeDeviceReportUrl,
+  saveSessionAnalysisReport,
 } from './reportUrl';
 
 export interface DeviceAuditResult {
@@ -66,24 +66,6 @@ function buildErrorResult(
   };
 }
 
-function buildPageErrorResult(
-  url: string,
-  friendlyMsg: string,
-  rateLimited?: boolean,
-  quotaExhausted?: boolean
-): PageAuditResult {
-  const reportUrl = buildUnifiedPageSpeedReportUrl(url);
-  return {
-    success: false,
-    reportUrl,
-    mobile: buildErrorMetrics(url, 'Mobile', friendlyMsg, buildDevicePageSpeedReportUrl(url, 'mobile')),
-    desktop: buildErrorMetrics(url, 'Desktop', friendlyMsg, buildDevicePageSpeedReportUrl(url, 'desktop')),
-    errorMessage: friendlyMsg,
-    rateLimited,
-    quotaExhausted,
-  };
-}
-
 function mapDevicePayloadToMetrics(
   url: string,
   screenType: ScreenType,
@@ -119,8 +101,11 @@ function mapDevicePayloadToMetrics(
       bestPractices: rawMetrics.bestPractices ?? deviceData.bestPractices ?? 0,
       seo: rawMetrics.seo ?? deviceData.seo ?? 0,
       totalBlockingTime: rawMetrics.totalBlockingTime ?? deviceData.totalBlockingTime ?? 0,
+      vitals: deviceData.vitals,
+      diagnostics: deviceData.diagnostics,
       screenshotUrl: imgbbUrl,
       imgbbUrl,
+      directImageUrl: deviceData.directImageUrl,
       screenshotDataUri: deviceData.screenshotDataUri,
       reportUrl: deviceReportUrl,
       comment: '',
@@ -140,155 +125,144 @@ function isAbortLikeError(err: unknown): boolean {
   );
 }
 
+export interface PageAuditOptions {
+  onDeviceComplete?: (screenType: ScreenType, result: DeviceAuditResult) => void;
+  isCancelled?: () => boolean;
+}
+
 /**
- * Runs ONE unified PageSpeed audit for a single Page URL covering both Mobile and Desktop together.
- * Handles retries on transient 429s and timeouts while failing fast on daily quota exhaustion.
+ * Runs Mobile first and Desktop sequentially for a single Page URL.
+ * This halves simultaneous server load per URL while emitting progressive per-device updates.
  */
 export async function auditPageWithRetry(
   url: string,
   apiKey?: string,
   maxRetries: number = 2,
-  delayMs: number = 3000
+  delayMs: number = 3000,
+  options?: PageAuditOptions
 ): Promise<PageAuditResult> {
-  const TIMEOUT_MS = 180000;
+  // 1. Run Mobile audit first
+  const mobileRes = await auditDeviceWithRetry(url, 'Mobile', apiKey, maxRetries, delayMs);
+  options?.onDeviceComplete?.('Mobile', mobileRes);
 
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const controller = new AbortController();
-    let timeoutId: NodeJS.Timeout | number | undefined;
-
-    try {
-      timeoutId = setTimeout(() => {
-        controller.abort('PageSpeed audit timed out after 180s');
-      }, TIMEOUT_MS);
-
-      const timestamp = Date.now();
-      const res = await fetch(`/api/pagespeed?_t=${timestamp}&strategy=both`, {
-        method: 'POST',
-        cache: 'no-store',
-        headers: {
-          'Content-Type': 'application/json',
-          'Cache-Control': 'no-cache, no-store, must-revalidate',
-          Pragma: 'no-cache',
-        },
-        body: JSON.stringify({ url, strategy: 'both', apiKey, timestamp, useCachedReference: false }),
-        signal: controller.signal,
-      });
-
-      if (timeoutId) {
-        clearTimeout(timeoutId);
-        timeoutId = undefined;
-      }
-
-      let data: any = {};
-      try {
-        data = await res.json();
-      } catch {
-        throw new Error(`Invalid JSON response from PageSpeed API (HTTP ${res.status})`);
-      }
-
-      const errorText = typeof data?.error === 'string' ? data.error : '';
-      const lowerErr = errorText.toLowerCase();
-      const isQuotaExhausted =
-        Boolean(data?.quotaExhausted) ||
-        lowerErr.includes('daily quota') ||
-        lowerErr.includes('queries per day');
-      const isRateLimit =
-        Boolean(data?.rateLimited) ||
-        res.status === 429 ||
-        lowerErr.includes('429') ||
-        lowerErr.includes('quota') ||
-        lowerErr.includes('rate limit');
-
-      if (isQuotaExhausted) {
-        return buildPageErrorResult(
-          url,
-          errorText || 'Google PageSpeed unauthenticated daily quota reached.',
-          true,
-          true
-        );
-      }
-
-      if (isRateLimit && attempt < maxRetries) {
-        const jitter = Math.floor(Math.random() * 1000);
-        const backoff = delayMs * Math.pow(2, attempt) + jitter;
-        console.warn(
-          `[AuditEngine] 429 Rate Limit on ${url}. Waiting ${backoff}ms before retry ${attempt + 1}/${maxRetries}...`
-        );
-        await new Promise((r) => setTimeout(r, backoff));
-        continue;
-      }
-
-      if (!res.ok || errorText) {
-        return buildPageErrorResult(
-          url,
-          errorText || `HTTP ${res.status} failed`,
-          isRateLimit,
-          isQuotaExhausted
-        );
-      }
-
-      const baseReportUrl =
-        data.reportUrl || buildUnifiedPageSpeedReportUrl(url);
-
-      const mobileMapped = mapDevicePayloadToMetrics(
-        url,
-        'Mobile',
-        data.mobile,
-        baseReportUrl,
-        data.mobileError || data.warning
-      );
-      const desktopMapped = mapDevicePayloadToMetrics(
-        url,
-        'Desktop',
-        data.desktop,
-        baseReportUrl,
-        data.desktopError || data.warning
-      );
-
-      const anySuccess = mobileMapped.ok || desktopMapped.ok;
-      const partialOrFullError = !anySuccess
-        ? data.mobileError || data.desktopError || data.warning || 'PageSpeed audit returned no data'
-        : !mobileMapped.ok
-        ? data.mobileError || data.warning
-        : !desktopMapped.ok
-        ? data.desktopError || data.warning
-        : undefined;
-
-      return {
-        success: anySuccess,
-        pageName: data.pageName || mobileMapped.pageName || desktopMapped.pageName,
-        reportUrl: baseReportUrl,
-        mobile: mobileMapped.metrics,
-        desktop: desktopMapped.metrics,
-        errorMessage: partialOrFullError,
-      };
-    } catch (err: unknown) {
-      const isAbort = isAbortLikeError(err);
-      if (isAbort && attempt < maxRetries) {
-        const backoff = delayMs * Math.pow(2, attempt) + Math.floor(Math.random() * 1000);
-        console.warn(
-          `[AuditEngine] Timeout on ${url}. Waiting ${backoff}ms before retry ${attempt + 1}/${maxRetries}...`
-        );
-        await new Promise((r) => setTimeout(r, backoff));
-        continue;
-      }
-
-      const friendlyMsg = isAbort
-        ? 'Timed out — click Re-run to retry'
-        : err instanceof Error
-        ? err.message
-        : 'Audit failed';
-
-      console.warn(`[AuditEngine] Final unified audit failure for ${url}: ${friendlyMsg}`);
-      return buildPageErrorResult(url, friendlyMsg);
-    } finally {
-      if (timeoutId) {
-        clearTimeout(timeoutId);
-      }
-    }
+  // Fail fast if Google PageSpeed daily quota is exhausted or user cancelled
+  if (mobileRes.quotaExhausted || options?.isCancelled?.()) {
+    const cancelOrQuotaMsg = mobileRes.quotaExhausted
+      ? mobileRes.errorMessage || 'Google PageSpeed unauthenticated daily quota reached.'
+      : 'Audit cancelled';
+    const desktopFallback = buildErrorResult(
+      url,
+      'Desktop',
+      cancelOrQuotaMsg,
+      mobileRes.rateLimited,
+      mobileRes.quotaExhausted
+    );
+    return {
+      success: mobileRes.success,
+      pageName: mobileRes.pageName,
+      reportUrl: buildUnifiedPageSpeedReportUrl(url),
+      mobile: mobileRes.metrics,
+      desktop: desktopFallback.metrics,
+      errorMessage: mobileRes.errorMessage || desktopFallback.errorMessage,
+      rateLimited: mobileRes.rateLimited,
+      quotaExhausted: mobileRes.quotaExhausted,
+    };
   }
 
-  return buildPageErrorResult(url, 'Timed out — click Re-run to retry');
+  // Brief 1.5-second pause after Mobile completes before starting Desktop for the same URL
+  await new Promise((r) => setTimeout(r, 1500));
+  if (options?.isCancelled?.()) {
+    const desktopCancelled = buildErrorResult(url, 'Desktop', 'Audit cancelled');
+    return {
+      success: mobileRes.success,
+      pageName: mobileRes.pageName,
+      reportUrl: buildUnifiedPageSpeedReportUrl(url),
+      mobile: mobileRes.metrics,
+      desktop: desktopCancelled.metrics,
+      errorMessage: mobileRes.errorMessage || 'Audit cancelled',
+      rateLimited: mobileRes.rateLimited,
+      quotaExhausted: mobileRes.quotaExhausted,
+    };
+  }
+
+  // 2. Run Desktop audit sequentially after Mobile finishes + 1.5s recovery pause
+  const desktopRes = await auditDeviceWithRetry(url, 'Desktop', apiKey, maxRetries, delayMs);
+  options?.onDeviceComplete?.('Desktop', desktopRes);
+
+  const anySuccess = mobileRes.success || desktopRes.success;
+  const resolvedPageName = mobileRes.pageName || desktopRes.pageName;
+  const partialOrFullError = !anySuccess
+    ? mobileRes.errorMessage || desktopRes.errorMessage || 'PageSpeed audit returned no data'
+    : !mobileRes.success
+    ? mobileRes.errorMessage
+    : !desktopRes.success
+    ? desktopRes.errorMessage
+    : undefined;
+
+  return {
+    success: anySuccess,
+    pageName: resolvedPageName,
+    reportUrl: buildUnifiedPageSpeedReportUrl(url),
+    mobile: mobileRes.metrics,
+    desktop: desktopRes.metrics,
+    errorMessage: partialOrFullError,
+    rateLimited: Boolean(mobileRes.rateLimited || desktopRes.rateLimited),
+    quotaExhausted: Boolean(mobileRes.quotaExhausted || desktopRes.quotaExhausted),
+  };
+}
+
+const MAX_CONCURRENT_BACKGROUND_UPLOADS = 2;
+const backgroundUploadQueue: Array<() => Promise<void>> = [];
+let activeUploadCount = 0;
+
+function drainBackgroundUploadQueue(): void {
+  while (
+    activeUploadCount < MAX_CONCURRENT_BACKGROUND_UPLOADS &&
+    backgroundUploadQueue.length > 0
+  ) {
+    const job = backgroundUploadQueue.shift();
+    if (!job) break;
+    activeUploadCount++;
+    void job().finally(() => {
+      activeUploadCount = Math.max(0, activeUploadCount - 1);
+      drainBackgroundUploadQueue();
+    });
+  }
+}
+
+/**
+ * Queues a screenshot upload to ImgBB (`ibb.co`) asynchronously in a separate background queue
+ * (max 2 concurrent uploads) so active Lighthouse tests and the audit worker pool are never blocked.
+ */
+export function enqueueBackgroundScreenshotUpload(
+  url: string,
+  screenType: ScreenType,
+  dataUri: string
+): Promise<{ imgbbUrl: string; directImageUrl?: string | null }> {
+  return new Promise((resolve) => {
+    backgroundUploadQueue.push(async () => {
+      try {
+        const strategy = screenType.toLowerCase() as 'mobile' | 'desktop';
+        const res = await fetch('/api/screenshots/upload', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dataUri, url, strategy }),
+        });
+        if (!res.ok) {
+          resolve({ imgbbUrl: 'Upload failed', directImageUrl: null });
+          return;
+        }
+        const data = await res.json();
+        resolve({
+          imgbbUrl: data.imgbbUrl || 'Upload failed',
+          directImageUrl: data.directImageUrl || null,
+        });
+      } catch {
+        resolve({ imgbbUrl: 'Upload failed', directImageUrl: null });
+      }
+    });
+    drainBackgroundUploadQueue();
+  });
 }
 
 /**
@@ -314,7 +288,8 @@ export async function auditDeviceWithRetry(
       }, TIMEOUT_MS);
 
       const timestamp = Date.now();
-      const res = await fetch(`/api/pagespeed?_t=${timestamp}&strategy=${strategy}`, {
+      const cacheBuster = `${timestamp}_${Math.random().toString(36).slice(2, 6)}`;
+      const res = await fetch(`/api/pagespeed?_t=${cacheBuster}&strategy=${strategy}`, {
         method: 'POST',
         cache: 'no-store',
         headers: {
@@ -322,7 +297,14 @@ export async function auditDeviceWithRetry(
           'Cache-Control': 'no-cache, no-store, must-revalidate',
           Pragma: 'no-cache',
         },
-        body: JSON.stringify({ url, strategy, apiKey, timestamp, useCachedReference: false }),
+        body: JSON.stringify({
+          url,
+          strategy,
+          apiKey,
+          timestamp,
+          useCachedReference: false,
+          deferScreenshotUpload: true,
+        }),
         signal: controller.signal,
       });
 
@@ -393,11 +375,32 @@ export async function auditDeviceWithRetry(
         return buildErrorResult(url, screenType, mapped.metrics.errorMessage || `No ${screenType} data returned by API`);
       }
 
+      const resolvedPageName = data.pageName || mapped.pageName;
+      if (typeof data.reportId === 'string' && data.reportId) {
+        saveSessionAnalysisReport({
+          reportId: data.reportId,
+          url: data.url || url,
+          pageName: resolvedPageName || 'Web Page',
+          analyzedAt: data.analyzedAt || new Date().toISOString(),
+          formFactor: strategy,
+          performance: mapped.metrics.performance,
+          accessibility: mapped.metrics.accessibility,
+          bestPractices: mapped.metrics.bestPractices,
+          seo: mapped.metrics.seo,
+          totalBlockingTime: mapped.metrics.totalBlockingTime,
+          vitals: mapped.metrics.vitals,
+          imgbbUrl: mapped.metrics.imgbbUrl,
+          directImageUrl: mapped.metrics.directImageUrl || null,
+          screenshotDataUri: mapped.metrics.screenshotDataUri || null,
+          diagnostics: mapped.metrics.diagnostics,
+        });
+      }
+
       return {
         success: true,
         screenType,
         metrics: mapped.metrics,
-        pageName: data.pageName || mapped.pageName,
+        pageName: resolvedPageName,
       };
     } catch (err: unknown) {
       const isAbort = isAbortLikeError(err);

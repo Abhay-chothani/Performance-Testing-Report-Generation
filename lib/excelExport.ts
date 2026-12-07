@@ -1,6 +1,6 @@
 import ExcelJS from 'exceljs';
 import { PageAuditItem, ReportMetadata } from './types';
-import { getItemDeviceReportUrl } from './reportUrl';
+import { getItemAbsoluteReportUrl } from './reportUrl';
 
 export const HEADER_BG_COLOR = 'FFB7E1CD'; // Light mint/teal
 export const GREEN_BG_COLOR = 'FF38761D';  // Google Lighthouse 90-100 green
@@ -41,7 +41,8 @@ const thinBorder: Partial<ExcelJS.Borders> = {
 
 export async function generateExcelWorkbook(
   items: PageAuditItem[],
-  metadata: ReportMetadata
+  metadata: ReportMetadata,
+  appOrigin?: string | null
 ): Promise<ExcelJS.Workbook> {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = metadata.createdBy || 'PageSpeed QA Report Generator';
@@ -230,7 +231,7 @@ export async function generateExcelWorkbook(
     mRow.getCell(10).alignment = { horizontal: 'left', vertical: 'middle' };
     mRow.getCell(10).border = thinBorder;
 
-    const mobileReportUrl = getItemDeviceReportUrl(item, 'mobile');
+    const mobileReportUrl = getItemAbsoluteReportUrl(item, 'mobile', appOrigin);
 
     // Link for Detail Description (only populated after report completes)
     if (mobileReportUrl && isMobileDone) {
@@ -318,7 +319,7 @@ export async function generateExcelWorkbook(
     dRow.getCell(10).alignment = { horizontal: 'left', vertical: 'middle' };
     dRow.getCell(10).border = thinBorder;
 
-    const desktopReportUrl = getItemDeviceReportUrl(item, 'desktop');
+    const desktopReportUrl = getItemAbsoluteReportUrl(item, 'desktop', appOrigin);
 
     // Link for Detail Description (only populated after report completes)
     if (desktopReportUrl && isDesktopDone) {

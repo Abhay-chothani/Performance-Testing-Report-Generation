@@ -65,6 +65,7 @@ export interface LiveAuditOutput {
     reportUrl: string;
     screenshotUrl: string;
     imgbbUrl: string;
+    directImageUrl?: string;
     screenshotData?: string;
   };
   desktop: {
@@ -76,6 +77,7 @@ export interface LiveAuditOutput {
     reportUrl: string;
     screenshotUrl: string;
     imgbbUrl: string;
+    directImageUrl?: string;
     screenshotData?: string;
   };
 }
@@ -87,7 +89,8 @@ export interface LiveAuditOutput {
  */
 export async function runPlaywrightLiveAudit(
   targetUrl: string,
-  strategy: 'mobile' | 'desktop' | 'both' = 'both'
+  strategy: 'mobile' | 'desktop' | 'both' = 'both',
+  options?: { deferScreenshotUpload?: boolean }
 ): Promise<LiveAuditOutput> {
   if (isPlaywrightRateLimited()) {
     throw new Error('pagespeed.web.dev temporarily rate-limited (429 cooldown)');
@@ -129,31 +132,35 @@ export async function runPlaywrightLiveAudit(
                   const wantMobile = strategy === 'mobile' || strategy === 'both';
                   const wantDesktop = strategy === 'desktop' || strategy === 'both';
 
-                  // Upload real pagespeed.web.dev screenshots to ImgBB in parallel
-                  const [mImgbbUrl, dImgbbUrl] = await Promise.all([
-                    wantMobile && data.mobile?.screenshotData
-                      ? uploadBase64ToImgbb(
-                          data.mobile.screenshotData,
-                          `${slug}-mobile-${Date.now()}`
-                        )
-                          .then((u) => u.urlViewer || u.url || 'Upload failed')
-                          .catch((err) => {
-                            console.error('[LiveAuditor] Mobile ImgBB upload error:', err);
-                            return 'Upload failed';
-                          })
-                      : Promise.resolve('Upload failed'),
-                    wantDesktop && data.desktop?.screenshotData
-                      ? uploadBase64ToImgbb(
-                          data.desktop.screenshotData,
-                          `${slug}-desktop-${Date.now()}`
-                        )
-                          .then((u) => u.urlViewer || u.url || 'Upload failed')
-                          .catch((err) => {
-                            console.error('[LiveAuditor] Desktop ImgBB upload error:', err);
-                            return 'Upload failed';
-                          })
-                      : Promise.resolve('Upload failed'),
-                  ]);
+                  const deferUpload = Boolean(options?.deferScreenshotUpload);
+                  // Upload real pagespeed.web.dev screenshots to ImgBB unless deferred to background queue
+                  const [mUpload, dUpload] = deferUpload
+                    ? [null, null]
+                    : await Promise.all([
+                        wantMobile && data.mobile?.screenshotData
+                          ? uploadBase64ToImgbb(
+                              data.mobile.screenshotData,
+                              `${slug}-mobile-${Date.now()}`
+                            ).catch((err) => {
+                              console.error('[LiveAuditor] Mobile ImgBB upload error:', err);
+                              return null;
+                            })
+                          : Promise.resolve(null),
+                        wantDesktop && data.desktop?.screenshotData
+                          ? uploadBase64ToImgbb(
+                              data.desktop.screenshotData,
+                              `${slug}-desktop-${Date.now()}`
+                            ).catch((err) => {
+                              console.error('[LiveAuditor] Desktop ImgBB upload error:', err);
+                              return null;
+                            })
+                          : Promise.resolve(null),
+                      ]);
+
+                  const mImgbbUrl = deferUpload ? '' : mUpload?.urlViewer || mUpload?.url || 'Upload failed';
+                  const dImgbbUrl = deferUpload ? '' : dUpload?.urlViewer || dUpload?.url || 'Upload failed';
+                  const mDirectUrl = !deferUpload && mUpload?.success ? mUpload.url : undefined;
+                  const dDirectUrl = !deferUpload && dUpload?.success ? dUpload.url : undefined;
 
                   const mDataUri = data.mobile?.screenshotData
                     ? `data:image/png;base64,${cleanBase64(data.mobile.screenshotData)}`
@@ -188,6 +195,7 @@ export async function runPlaywrightLiveAudit(
                       reportUrl: mReportUrl,
                       screenshotUrl: mImgbbUrl,
                       imgbbUrl: mImgbbUrl,
+                      directImageUrl: mDirectUrl,
                       screenshotData: mDataUri,
                     },
                     desktop: {
@@ -199,6 +207,7 @@ export async function runPlaywrightLiveAudit(
                       reportUrl: dReportUrl,
                       screenshotUrl: dImgbbUrl,
                       imgbbUrl: dImgbbUrl,
+                      directImageUrl: dDirectUrl,
                       screenshotData: dDataUri,
                     },
                   });

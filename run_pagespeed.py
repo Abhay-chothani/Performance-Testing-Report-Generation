@@ -254,7 +254,7 @@ async def audit(target_url: str, strategy: str = "both"):
                         curr_url = page.url.replace("form_factor=mobile", "form_factor=desktop")
                         if "form_factor=" not in curr_url:
                             curr_url += ("&" if "?" in curr_url else "?") + "form_factor=desktop"
-                        await page.goto(curr_url, wait_until="commit", timeout=40000)
+                        await page.goto(curr_url, wait_until="commit", timeout=60000)
                         d_ready = await wait_for_scores_and_thumbnail("#desktop_tab")
                 else:
                     d_ready = await wait_for_scores_and_thumbnail("#desktop_tab")

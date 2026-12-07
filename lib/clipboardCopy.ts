@@ -1,5 +1,5 @@
 import { PageAuditItem, ReportMetadata } from './types';
-import { getItemDeviceReportUrl } from './reportUrl';
+import { getItemAbsoluteReportUrl } from './reportUrl';
 
 function getScoreInlineStyle(score: number | null): string {
   if (score === null || score === undefined) return '';
@@ -53,8 +53,8 @@ export async function copyForGoogleSheets(
     const isDesktopDone = (item.status === 'completed' || item.desktop.status === 'completed') && item.desktop.performance !== null;
     const mImgbb = isMobileDone ? (item.mobile.imgbbUrl || item.mobile.screenshotUrl) : '';
     const dImgbb = isDesktopDone ? (item.desktop.imgbbUrl || item.desktop.screenshotUrl) : '';
-    const mReport = isMobileDone ? getItemDeviceReportUrl(item, 'mobile') : '';
-    const dReport = isDesktopDone ? getItemDeviceReportUrl(item, 'desktop') : '';
+    const mReport = isMobileDone ? getItemAbsoluteReportUrl(item, 'mobile') : '';
+    const dReport = isDesktopDone ? getItemAbsoluteReportUrl(item, 'desktop') : '';
 
     // Mobile row
     html += `
@@ -118,8 +118,8 @@ export async function copyForGoogleSheets(
     const isDesktopDone = (item.status === 'completed' || item.desktop.status === 'completed') && item.desktop.performance !== null;
     const mImgbb = isMobileDone ? (item.mobile.imgbbUrl || item.mobile.screenshotUrl || '') : '';
     const dImgbb = isDesktopDone ? (item.desktop.imgbbUrl || item.desktop.screenshotUrl || '') : '';
-    const mReport = isMobileDone ? getItemDeviceReportUrl(item, 'mobile') : '';
-    const dReport = isDesktopDone ? getItemDeviceReportUrl(item, 'desktop') : '';
+    const mReport = isMobileDone ? getItemAbsoluteReportUrl(item, 'mobile') : '';
+    const dReport = isDesktopDone ? getItemAbsoluteReportUrl(item, 'desktop') : '';
 
     tsvLines.push(
       [

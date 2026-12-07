@@ -6,6 +6,19 @@
 export interface WorkerPoolOptions<T, R> {
   items: T[];
   concurrency: number;
+  /**
+   * Fixed or [minMs, maxMs] stagger delay applied between starting parallel workers
+   * so simultaneous requests do not hit the target server at the exact same moment.
+   * Defaults to 2500ms (Worker 0 at 0s, Worker 1 at 2.5s, Worker 2 at 5s, etc.).
+   */
+  staggerDelayMs?: number;
+  staggerDelayRangeMs?: [number, number];
+  /**
+   * [minMs, maxMs] cooldown pause inside a worker after finishing a URL
+   * before picking up the next URL from the queue.
+   * Defaults to [1000, 1500].
+   */
+  cooldownDelayRangeMs?: [number, number];
   task: (item: T, index: number) => Promise<R>;
   onItemStart?: (item: T, index: number, activeCount: number, activeItems: T[]) => void;
   onItemComplete?: (
@@ -30,6 +43,9 @@ export async function runWorkerPool<T, R>(options: WorkerPoolOptions<T, R>): Pro
   const {
     items,
     concurrency,
+    staggerDelayMs,
+    staggerDelayRangeMs = [2500, 2500],
+    cooldownDelayRangeMs = [1000, 1500],
     task,
     onItemStart,
     onItemComplete,
@@ -58,7 +74,16 @@ export async function runWorkerPool<T, R>(options: WorkerPoolOptions<T, R>): Pro
       }
     };
 
-    const runWorker = async () => {
+    const runWorker = async (initialDelayMs: number) => {
+      if (initialDelayMs > 0) {
+        await new Promise((r) => setTimeout(r, initialDelayMs));
+      }
+
+      if (isCancelled && isCancelled()) {
+        checkDone();
+        return;
+      }
+
       while (nextIndex < total) {
         if (isCancelled && isCancelled()) {
           checkDone();
@@ -114,13 +139,34 @@ export async function runWorkerPool<T, R>(options: WorkerPoolOptions<T, R>): Pro
         }
 
         checkDone();
+
+        // Brief cooldown (1s - 1.5s) between consecutive URLs before picking up the next item
+        if (nextIndex < total && !(isCancelled && isCancelled())) {
+          const [minCooldownMs, maxCooldownMs] = cooldownDelayRangeMs;
+          const cooldownSpanMs = Math.max(0, maxCooldownMs - minCooldownMs);
+          const cooldownMs =
+            minCooldownMs + Math.floor(Math.random() * (cooldownSpanMs + 1));
+          if (cooldownMs > 0) {
+            await new Promise((r) => setTimeout(r, cooldownMs));
+          }
+        }
       }
     };
 
-    // Spawn workers
+    // Spawn workers with staggered start delay (default 2s: 0s, 2s, 4s, ...)
+    const effectiveRange: [number, number] =
+      typeof staggerDelayMs === 'number'
+        ? [staggerDelayMs, staggerDelayMs]
+        : staggerDelayRangeMs;
+    const [minDelayMs, maxDelayMs] = effectiveRange;
+    const spanMs = Math.max(0, maxDelayMs - minDelayMs);
+    let cumulativeDelayMs = 0;
     const workers = [];
     for (let i = 0; i < effectiveConcurrency; i++) {
-      workers.push(runWorker());
+      workers.push(runWorker(cumulativeDelayMs));
+      if (i < effectiveConcurrency - 1) {
+        cumulativeDelayMs += minDelayMs + Math.floor(Math.random() * (spanMs + 1));
+      }
     }
   });
 }

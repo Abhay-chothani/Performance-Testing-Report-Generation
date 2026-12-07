@@ -6,6 +6,7 @@ import { PageAuditItem, ReportMetadata } from '@/lib/types';
 import { exportToExcelFile } from '@/lib/excelExport';
 import { copyForGoogleSheets } from '@/lib/clipboardCopy';
 import { CustomSelect, CustomSelectOption } from './CustomSelect';
+import { ConfirmModal } from './ConfirmModal';
 import { useToast } from './ToastProvider';
 
 interface ExportToolbarProps {
@@ -37,6 +38,7 @@ export const ExportToolbar: React.FC<ExportToolbarProps> = ({
 }) => {
   const [isExporting, setIsExporting] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [isClearConfirmOpen, setIsClearConfirmOpen] = useState(false);
   const { showToast } = useToast();
 
   const handleExportExcel = async () => {
@@ -146,7 +148,7 @@ export const ExportToolbar: React.FC<ExportToolbarProps> = ({
         {items.length > 0 && (
           <button
             type="button"
-            onClick={onClearAll}
+            onClick={() => setIsClearConfirmOpen(true)}
             className="w-full sm:w-auto h-10 px-3 flex items-center justify-center gap-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 sm:border-transparent rounded-xl transition text-xs font-semibold"
             title="Clear all results"
           >
@@ -155,6 +157,19 @@ export const ExportToolbar: React.FC<ExportToolbarProps> = ({
           </button>
         )}
       </div>
+
+      <ConfirmModal
+        isOpen={isClearConfirmOpen}
+        onClose={() => setIsClearConfirmOpen(false)}
+        onConfirm={() => {
+          setIsClearConfirmOpen(false);
+          onClearAll();
+        }}
+        title="Clear All Audit Results?"
+        description="This will remove all current PageSpeed audit data, scores, and QA comments from the table. This action cannot be undone."
+        cancelLabel="Cancel"
+        confirmLabel="Yes, Clear Results"
+      />
     </div>
   );
 };

@@ -62,3 +62,31 @@ body {
 .animate-toast-enter {
   animation: toast-enter 0.22s ease-out forwards;
 }
+
+@keyframes modal-backdrop-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes modal-panel-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.animate-modal-backdrop {
+  animation: modal-backdrop-in 0.16s ease-out forwards;
+}
+
+.animate-modal-panel {
+  animation: modal-panel-in 0.18s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

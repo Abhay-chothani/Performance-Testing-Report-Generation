@@ -103,15 +103,16 @@ async function auditUrlForSchedule(
     try {
       const liveRes = await runPlaywrightLiveAudit(url, 'both');
       if (liveRes.success) {
+        const resolvedName = liveRes.pageName || pageName;
         const baseReportUrl = liveRes.reportUrl || buildUnifiedPageSpeedReportUrl(url);
-        const mReportUrl = normalizeDeviceReportUrl(liveRes.mobile.reportUrl || baseReportUrl, url, 'mobile');
-        const dReportUrl = normalizeDeviceReportUrl(liveRes.desktop.reportUrl || baseReportUrl, url, 'desktop');
+        const mReportUrl = normalizeDeviceReportUrl(liveRes.mobile.reportUrl, url, 'mobile');
+        const dReportUrl = normalizeDeviceReportUrl(liveRes.desktop.reportUrl, url, 'desktop');
 
         return {
           id: `audit-${Date.now()}-${index}`,
           srNoMobile: srMobile,
           srNoDesktop: srDesktop,
-          pageName: liveRes.pageName || pageName,
+          pageName: resolvedName,
           pageUrl: url,
           reportUrl: baseReportUrl,
           status: 'completed',
@@ -149,10 +150,9 @@ async function auditUrlForSchedule(
       console.warn(`[ScheduledAudit] Playwright live audit failed for ${url}, falling back to REST API:`, liveErr);
     }
 
-    const [mRes, dRes] = await Promise.all([
-      runPageSpeedAudit(url, 'mobile', apiKey),
-      runPageSpeedAudit(url, 'desktop', apiKey),
-    ]);
+    const mRes = await runPageSpeedAudit(url, 'mobile', apiKey);
+    await new Promise((r) => setTimeout(r, 1500));
+    const dRes = await runPageSpeedAudit(url, 'desktop', apiKey);
 
     const mOk = !mRes.error;
     const dOk = !dRes.error;
@@ -188,8 +188,8 @@ async function auditUrlForSchedule(
     ]);
 
     const baseReportUrl = buildUnifiedPageSpeedReportUrl(url);
-    const mReportUrl = normalizeDeviceReportUrl(mRes.reportUrl, url, 'mobile');
-    const dReportUrl = normalizeDeviceReportUrl(dRes.reportUrl, url, 'desktop');
+    const mReportUrl = (mOk && mRes.reportUrl) || buildDevicePageSpeedReportUrl(url, 'mobile');
+    const dReportUrl = (dOk && dRes.reportUrl) || buildDevicePageSpeedReportUrl(url, 'desktop');
 
     return {
       id: `audit-${Date.now()}-${index}`,

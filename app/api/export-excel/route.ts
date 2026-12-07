@@ -13,7 +13,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Valid items array is required' }, { status: 400 });
     }
 
-    const workbook = await generateExcelWorkbook(items, metadata || {});
+    const forwardedHost = req.headers.get('x-forwarded-host');
+    const host = forwardedHost || req.headers.get('host');
+    const origin = host
+      ? `${req.headers.get('x-forwarded-proto') || (host.includes('localhost') || host.startsWith('127.') ? 'http' : 'https')}://${host}`
+      : req.nextUrl.origin || '';
+
+    const workbook = await generateExcelWorkbook(items, metadata || {}, origin);
     const buffer = await workbook.xlsx.writeBuffer();
 
     const siteName = (metadata?.siteName || 'Audit').replace(/[^a-zA-Z0-9_-]/g, '_');

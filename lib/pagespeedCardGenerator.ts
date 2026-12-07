@@ -1,5 +1,16 @@
+import fs from 'fs';
+import path from 'path';
 import { Resvg } from '@resvg/resvg-js';
-import { deriveSlug, fetchFallbackScreenshotBase64, cleanBase64, uploadBase64ToImgbb } from './imgbb';
+import { deriveSlug, fetchFallbackScreenshotBase64, cleanBase64 } from './imgbb';
+import { persistScreenshot } from './screenshotStore';
+
+function getBundledFontFiles(): string[] {
+  const fontDir = path.join(process.cwd(), 'public', 'fonts');
+  const candidates = ['Inter-Regular.ttf', 'Inter-SemiBold.ttf', 'Inter-Bold.ttf'];
+  return candidates
+    .map((name) => path.join(fontDir, name))
+    .filter((filePath) => fs.existsSync(filePath));
+}
 
 export interface PageSpeedCardData {
   url: string;
@@ -106,8 +117,8 @@ export function generatePageSpeedCardSvg(data: PageSpeedCardData): string {
 <svg width="1000" height="780" viewBox="0 0 1000 780" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <style>
-      .font-sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-      .font-mono { font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; }
+      .font-sans { font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .font-mono { font-family: "Inter", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; }
       .bold { font-weight: 700; }
       .semibold { font-weight: 600; }
       .medium { font-weight: 500; }
@@ -121,7 +132,7 @@ export function generatePageSpeedCardSvg(data: PageSpeedCardData): string {
     ${
       isMobile
         ? `<clipPath id="mobileScreenClip"><rect x="682" y="278" width="166" height="184" rx="8"/></clipPath>`
-        : `<clipPath id="desktopScreenClip"><rect x="531" y="278" width="418" height="190" rx="0 0 8 8"/></clipPath>`
+        : `<clipPath id="desktopScreenClip"><rect x="531" y="278" width="418" height="190" rx="4"/></clipPath>`
     }
   </defs>
 
@@ -343,8 +354,9 @@ export function generatePageSpeedCardSvg(data: PageSpeedCardData): string {
     <!-- Footer Branding / Badge -->
     <g transform="translate(520, 695)">
       <rect x="0" y="0" width="435" height="50" rx="8" fill="#e8f0fe" stroke="#d2e3fc"/>
-      <text x="20" y="29" font-size="11.5" class="bold font-sans" fill="#1a73e8">⚡ Official Google Lighthouse Audit Specification</text>
-      <text x="415" y="29" font-size="11" class="medium font-mono" fill="#174ea6" text-anchor="end">Book.xlsx QA</text>
+      <path d="M22 15 L15 26 H20.5 L19 35 L26.5 23.5 H20.8 Z" fill="#1a73e8"/>
+      <text x="34" y="29" font-size="11.5" class="bold font-sans" fill="#1a73e8">Official Google Lighthouse Audit Specification</text>
+      <text x="415" y="29" font-size="11" class="medium font-mono" fill="#174ea6" text-anchor="end">PageSpeed QA</text>
     </g>
   </g>
 </svg>
@@ -356,11 +368,15 @@ export function generatePageSpeedCardSvg(data: PageSpeedCardData): string {
  */
 export function generatePageSpeedCardPngBuffer(data: PageSpeedCardData): Buffer {
   const svg = generatePageSpeedCardSvg(data);
+  const fontFiles = getBundledFontFiles();
   const resvg = new Resvg(svg, {
     fitTo: { mode: 'width', value: 1000 },
     font: {
-      loadSystemFonts: true,
-      defaultFontFamily: 'Arial',
+      fontFiles,
+      loadSystemFonts: fontFiles.length === 0,
+      defaultFontFamily: 'Inter',
+      sansSerifFamily: 'Inter',
+      monospaceFamily: 'Inter',
     },
   });
   const pngData = resvg.render();
@@ -394,10 +410,12 @@ export interface CardUploadOptions {
   };
   thumbnailDataUri?: string | null;
   analyzedAt?: string;
+  skipUpload?: boolean;
 }
 
 export interface CardUploadResult {
   imgbbUrl: string;
+  directImageUrl?: string;
   dataUri: string;
 }
 
@@ -467,13 +485,21 @@ export async function createAndUploadPageSpeedCard(
   const base64Png = pngBuffer.toString('base64');
   const dataUri = `data:image/png;base64,${base64Png}`;
 
-  // 5. Upload crisp 1000x780 PNG to ImgBB with built-in 429 & timeout retry
+  if (options.skipUpload) {
+    return {
+      imgbbUrl: '',
+      directImageUrl: undefined,
+      dataUri,
+    };
+  }
+
+  // 5. Persist crisp 1000x780 PNG locally (and optionally to ImgBB when configured)
   const slug = deriveSlug(url);
-  const uploadName = `${slug}-${strategy}-${Date.now()}`;
-  const uploadRes = await uploadBase64ToImgbb(base64Png, uploadName);
+  const uploadRes = await persistScreenshot(dataUri, `${slug}-${strategy}`);
 
   return {
-    imgbbUrl: uploadRes.success ? uploadRes.urlViewer || uploadRes.url : 'Upload failed',
+    imgbbUrl: uploadRes.urlViewer,
+    directImageUrl: uploadRes.url,
     dataUri,
   };
 }

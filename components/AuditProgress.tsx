@@ -49,7 +49,7 @@ export const AuditProgress: React.FC<AuditProgressProps> = ({ progress, onCancel
                   </span>
                   <span className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
                     <Zap className="w-3 h-3 text-emerald-400" />
-                    Up to {activeCount * 2} device checks concurrent
+                    {activeCount} {activeCount === 1 ? 'worker' : 'workers'} active (Mobile → Desktop)
                   </span>
                 </>
               )}

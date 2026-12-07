@@ -1,7 +1,55 @@
-import { PageSpeedApiResponse } from './types';
+import { PageSpeedApiResponse, ReportDiagnosticItem } from './types';
 import { saveScreenshot } from './screenshotStore';
 import { DEMO_ITEMS } from './demoData';
 import { buildDevicePageSpeedReportUrl } from './reportUrl';
+
+const DIAGNOSTIC_AUDIT_IDS = [
+  'render-blocking-resources',
+  'unused-javascript',
+  'unused-css-rules',
+  'uses-optimized-images',
+  'modern-image-formats',
+  'offscreen-images',
+  'unminified-javascript',
+  'unminified-css',
+  'uses-text-compression',
+  'server-response-time',
+  'redirects',
+  'bootup-time',
+  'mainthread-work-breakdown',
+  'dom-size',
+  'total-byte-weight',
+  'largest-contentful-paint-element',
+  'layout-shifts',
+  'long-tasks',
+  'uses-long-cache-ttl',
+  'third-party-summary',
+];
+
+function extractLighthouseDiagnostics(audits: Record<string, any>): ReportDiagnosticItem[] {
+  const items: ReportDiagnosticItem[] = [];
+  for (const id of DIAGNOSTIC_AUDIT_IDS) {
+    const audit = audits[id];
+    if (!audit || !audit.title) continue;
+    const score = typeof audit.score === 'number' ? audit.score : null;
+    // Include audits that are failing/improvable or carry a useful metric displayValue
+    if (score !== null && score >= 0.9) continue;
+    const rawDesc = typeof audit.description === 'string' ? audit.description : undefined;
+    // Strip markdown links [label](url) -> label for crisp display
+    const cleanDesc = rawDesc
+      ? rawDesc.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim()
+      : undefined;
+    items.push({
+      id,
+      title: String(audit.title),
+      description: cleanDesc,
+      displayValue: typeof audit.displayValue === 'string' ? audit.displayValue : undefined,
+      score,
+    });
+    if (items.length >= 8) break;
+  }
+  return items;
+}
 
 export function normalizeUrl(url: string): string {
   try {
@@ -102,7 +150,7 @@ if (!globalForPsi.__psiPacer) {
  */
 async function withPsiRateLimit<T>(hasApiKey: boolean, fn: () => Promise<T>): Promise<T> {
   const state = globalForPsi.__psiPacer!;
-  const maxConcurrent = hasApiKey ? 4 : 2;
+  const maxConcurrent = hasApiKey ? 5 : 2;
   const minSpacingMs = hasApiKey ? 250 : 500;
 
   await new Promise<void>((resolve) => {
@@ -307,6 +355,7 @@ export async function runPageSpeedAudit(
 
       const docTitle = audits['document-title']?.details?.title || null;
       const pageName = derivePageName(url, docTitle);
+      const diagnostics = extractLighthouseDiagnostics(audits);
 
       const screenshotDataUri: string | undefined = audits['final-screenshot']?.details?.data;
       let screenshotUrl = fallbackScreenshotUrl;
@@ -328,6 +377,7 @@ export async function runPageSpeedAudit(
           totalBlockingTime,
         },
         vitals,
+        diagnostics,
         screenshotDataUri,
         screenshotUrl,
         reportUrl,

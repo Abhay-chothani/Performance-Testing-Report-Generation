@@ -18,14 +18,34 @@ import {
   SavedReportSnapshot,
 } from '@/lib/types';
 import { runWorkerPool } from '@/lib/concurrencyQueue';
-import { auditPageWithRetry } from '@/lib/auditEngine';
+import {
+  auditPageWithRetry,
+  DeviceAuditResult,
+  enqueueBackgroundScreenshotUpload,
+} from '@/lib/auditEngine';
 import { History, ArrowLeft, Key, AlertTriangle, RotateCw, ExternalLink } from 'lucide-react';
+
+/**
+ * Clears auto-populated failure comments (such as "Audit failed") while preserving
+ * any custom QA note entered by the user.
+ */
+function clearAutoFailureComment(
+  comment?: string | null,
+  previousError?: string | null
+): string {
+  const raw = comment ?? '';
+  const normalized = raw.trim().toLowerCase();
+  if (!normalized) return '';
+  if (normalized === 'audit failed') return '';
+  if (previousError && normalized === previousError.trim().toLowerCase()) return '';
+  return raw;
+}
 
 export default function HomePage() {
   const [metadata, setMetadata] = useState<ReportMetadata>(DEFAULT_METADATA);
   const [apiKey, setApiKey] = useState<string>('');
   const [urlsText, setUrlsText] = useState<string>('https://www.girirajdigital.com/');
-  const [concurrency, setConcurrency] = useState<number>(1); // Default: 1 URL at a time (safe against 429)
+  const [concurrency, setConcurrency] = useState<number>(2); // Default: 2 Parallel (Recommended)
   const [items, setItems] = useState<PageAuditItem[]>([]);
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [filterScore, setFilterScore] = useState<'all' | 'needs-work' | 'critical'>('all');
@@ -76,10 +96,24 @@ export default function HomePage() {
 
   // Active Historical Snapshot View
   const [viewingHistoricalReport, setViewingHistoricalReport] = useState<{
+    id: string;
     name: string;
     monthYear: string;
     runDate: string;
   } | null>(null);
+  const pendingHistorySyncRef = useRef(false);
+
+  // Persist re-audit updates back to saved Report History when viewing a snapshot
+  useEffect(() => {
+    if (!pendingHistorySyncRef.current || !viewingHistoricalReport?.id) return;
+    pendingHistorySyncRef.current = false;
+
+    fetch(`/api/reports/${encodeURIComponent(viewingHistoricalReport.id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items }),
+    }).catch((err) => console.warn('Failed to sync historical report snapshot:', err));
+  }, [items, viewingHistoricalReport]);
 
   // Fetch initial history count
   useEffect(() => {
@@ -118,6 +152,71 @@ export default function HomePage() {
       percentage: 100,
       status: 'completed',
     });
+  };
+
+  const applyDeviceAuditUpdate = (
+    itemId: string,
+    targetUrl: string,
+    screenType: ScreenType,
+    devRes: DeviceAuditResult
+  ) => {
+    if (devRes.rateLimited || devRes.quotaExhausted) {
+      setRateLimitBanner(
+        devRes.errorMessage ||
+          'Google PageSpeed API 429 rate limit / daily quota reached. Please add a free Google PageSpeed API key below and retry.'
+      );
+    }
+
+    setItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== itemId) return item;
+        const deviceKey = screenType === 'Mobile' ? 'mobile' : 'desktop';
+        const prevDevice = item[deviceKey];
+        const preservedComment = clearAutoFailureComment(
+          prevDevice.comment,
+          prevDevice.errorMessage || item.errorMessage
+        );
+        return {
+          ...item,
+          pageName: devRes.pageName || item.pageName,
+          [deviceKey]: {
+            ...devRes.metrics,
+            comment: preservedComment || devRes.metrics.comment,
+          },
+          ...(screenType === 'Mobile' && item.desktop.status === 'pending'
+            ? { desktop: { ...item.desktop, status: 'running' } }
+            : {}),
+        };
+      })
+    );
+
+    const screenshotDataUri = devRes.metrics.screenshotDataUri;
+    const hasUploadedLink =
+      devRes.metrics.imgbbUrl && devRes.metrics.imgbbUrl.startsWith('http');
+    if (devRes.success && screenshotDataUri && !hasUploadedLink) {
+      void enqueueBackgroundScreenshotUpload(targetUrl, screenType, screenshotDataUri).then(
+        ({ imgbbUrl, directImageUrl }) => {
+          setItems((prev) =>
+            prev.map((item) => {
+              if (item.id !== itemId) return item;
+              const deviceKey = screenType === 'Mobile' ? 'mobile' : 'desktop';
+              return {
+                ...item,
+                [deviceKey]: {
+                  ...item[deviceKey],
+                  screenshotUrl: imgbbUrl,
+                  imgbbUrl,
+                  directImageUrl: directImageUrl || item[deviceKey].directImageUrl,
+                },
+              };
+            })
+          );
+          if (viewingHistoricalReport?.id) {
+            pendingHistorySyncRef.current = true;
+          }
+        }
+      );
+    }
   };
 
   // Run Batch PageSpeed Audit with Concurrent Worker Pool & Live Independent Updates
@@ -175,23 +274,27 @@ export default function HomePage() {
     setProgress({
       total,
       completed: 0,
-      activeCount: Math.min(concurrency, total),
-      activeUrls: urls.slice(0, concurrency),
+      activeCount: Math.min(1, total),
+      activeUrls: urls.slice(0, 1),
       current: 1,
       currentUrl: urls[0],
-      currentStrategy: 'both',
+      currentStrategy: 'mobile',
       percentage: 0,
       status: 'running',
     });
 
-    // Run Concurrent Worker Pool
+    // Run Concurrent Worker Pool: 1 URL per worker (Mobile -> 1.5s -> Desktop),
+    // 2.5s staggered worker starts (workerIndex * 2500ms), 1-1.5s cooldown between URLs, capped at 5
+    const cappedConcurrency = Math.min(5, Math.max(1, concurrency));
     await runWorkerPool<string, PageAuditItem>({
       items: urls,
-      concurrency,
+      concurrency: cappedConcurrency,
+      staggerDelayMs: 2500,
+      cooldownDelayRangeMs: [1000, 1500],
       isCancelled: () => cancelRequestedRef.current,
       onItemStart: (currentUrl, idx, activeCount, activeUrls) => {
         const itemId = initialItems[idx].id;
-        // Mark both Mobile & Desktop running for this row
+        // Start Mobile first; Desktop stays pending until Mobile completes
         setItems((prev) =>
           prev.map((item) =>
             item.id === itemId
@@ -199,7 +302,7 @@ export default function HomePage() {
                   ...item,
                   status: 'running',
                   mobile: { ...item.mobile, status: 'running' },
-                  desktop: { ...item.desktop, status: 'running' },
+                  desktop: { ...item.desktop, status: 'pending' },
                 }
               : item
           )
@@ -217,7 +320,12 @@ export default function HomePage() {
       task: async (currentUrl, idx) => {
         const itemId = initialItems[idx].id;
 
-        const auditRes = await auditPageWithRetry(currentUrl, apiKey, 2, 3000);
+        const auditRes = await auditPageWithRetry(currentUrl, apiKey, 2, 3000, {
+          isCancelled: () => cancelRequestedRef.current,
+          onDeviceComplete: (screenType, devRes) => {
+            applyDeviceAuditUpdate(itemId, currentUrl, screenType, devRes);
+          },
+        });
 
         if (auditRes.rateLimited || auditRes.quotaExhausted) {
           setRateLimitBanner(
@@ -233,8 +341,18 @@ export default function HomePage() {
               ...item,
               pageName: auditRes.pageName || item.pageName,
               reportUrl: auditRes.reportUrl,
-              mobile: auditRes.mobile,
-              desktop: auditRes.desktop,
+              mobile: {
+                ...auditRes.mobile,
+                screenshotUrl: item.mobile.screenshotUrl || auditRes.mobile.screenshotUrl,
+                imgbbUrl: item.mobile.imgbbUrl || auditRes.mobile.imgbbUrl,
+                directImageUrl: item.mobile.directImageUrl || auditRes.mobile.directImageUrl,
+              },
+              desktop: {
+                ...auditRes.desktop,
+                screenshotUrl: item.desktop.screenshotUrl || auditRes.desktop.screenshotUrl,
+                imgbbUrl: item.desktop.imgbbUrl || auditRes.desktop.imgbbUrl,
+                directImageUrl: item.desktop.directImageUrl || auditRes.desktop.directImageUrl,
+              },
               status: auditRes.success ? 'completed' : 'error',
               errorMessage: auditRes.errorMessage,
             };
@@ -274,45 +392,60 @@ export default function HomePage() {
 
   // Re-audit an individual item independently without blocking or resetting other rows
   const handleReauditUrl = async (url: string, itemId: string) => {
-    // 1. Immediately reset ONLY this specific row to loading
+    // 1. Immediately reset ONLY this specific row to loading and clear auto-failure comments
     setItems((prev) =>
-      prev.map((item) =>
-        item.id === itemId
-          ? {
-              ...item,
-              status: 'running',
-              errorMessage: undefined,
-              mobile: {
-                ...item.mobile,
-                performance: null,
-                accessibility: null,
-                bestPractices: null,
-                seo: null,
-                totalBlockingTime: null,
-                screenshotUrl: null,
-                imgbbUrl: null,
-                reportUrl: '',
-                status: 'running',
-              },
-              desktop: {
-                ...item.desktop,
-                performance: null,
-                accessibility: null,
-                bestPractices: null,
-                seo: null,
-                totalBlockingTime: null,
-                screenshotUrl: null,
-                imgbbUrl: null,
-                reportUrl: '',
-                status: 'running',
-              },
-            }
-          : item
-      )
+      prev.map((item) => {
+        if (item.id !== itemId) return item;
+        const mComment = clearAutoFailureComment(
+          item.mobile.comment,
+          item.mobile.errorMessage || item.errorMessage
+        );
+        const dComment = clearAutoFailureComment(
+          item.desktop.comment,
+          item.desktop.errorMessage || item.errorMessage
+        );
+        return {
+          ...item,
+          status: 'running',
+          errorMessage: undefined,
+          mobile: {
+            ...item.mobile,
+            performance: null,
+            accessibility: null,
+            bestPractices: null,
+            seo: null,
+            totalBlockingTime: null,
+            screenshotUrl: null,
+            imgbbUrl: null,
+            reportUrl: '',
+            comment: mComment,
+            errorMessage: undefined,
+            status: 'running',
+          },
+          desktop: {
+            ...item.desktop,
+            performance: null,
+            accessibility: null,
+            bestPractices: null,
+            seo: null,
+            totalBlockingTime: null,
+            screenshotUrl: null,
+            imgbbUrl: null,
+            reportUrl: '',
+            comment: dComment,
+            errorMessage: undefined,
+            status: 'pending',
+          },
+        };
+      })
     );
 
     try {
-      const auditRes = await auditPageWithRetry(url, apiKey, 2, 3000);
+      const auditRes = await auditPageWithRetry(url, apiKey, 2, 3000, {
+        onDeviceComplete: (screenType, devRes) => {
+          applyDeviceAuditUpdate(itemId, url, screenType, devRes);
+        },
+      });
 
       if (auditRes.rateLimited || auditRes.quotaExhausted) {
         setRateLimitBanner(
@@ -321,20 +454,38 @@ export default function HomePage() {
         );
       }
 
+      if (viewingHistoricalReport?.id) {
+        pendingHistorySyncRef.current = true;
+      }
+
       setItems((prev) =>
         prev.map((item) => {
           if (item.id !== itemId) return item;
+          const preservedMobileComment = clearAutoFailureComment(
+            item.mobile.comment,
+            item.mobile.errorMessage || item.errorMessage
+          );
+          const preservedDesktopComment = clearAutoFailureComment(
+            item.desktop.comment,
+            item.desktop.errorMessage || item.errorMessage
+          );
           return {
             ...item,
             pageName: auditRes.pageName || item.pageName,
             reportUrl: auditRes.reportUrl,
             mobile: {
               ...auditRes.mobile,
-              comment: item.mobile.comment || auditRes.mobile.comment,
+              screenshotUrl: item.mobile.screenshotUrl || auditRes.mobile.screenshotUrl,
+              imgbbUrl: item.mobile.imgbbUrl || auditRes.mobile.imgbbUrl,
+              directImageUrl: item.mobile.directImageUrl || auditRes.mobile.directImageUrl,
+              comment: preservedMobileComment || auditRes.mobile.comment,
             },
             desktop: {
               ...auditRes.desktop,
-              comment: item.desktop.comment || auditRes.desktop.comment,
+              screenshotUrl: item.desktop.screenshotUrl || auditRes.desktop.screenshotUrl,
+              imgbbUrl: item.desktop.imgbbUrl || auditRes.desktop.imgbbUrl,
+              directImageUrl: item.desktop.directImageUrl || auditRes.desktop.directImageUrl,
+              comment: preservedDesktopComment || auditRes.desktop.comment,
             },
             status: auditRes.success ? 'completed' : 'error',
             errorMessage: auditRes.errorMessage,
@@ -343,18 +494,38 @@ export default function HomePage() {
       );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Re-audit failed';
+      if (viewingHistoricalReport?.id) {
+        pendingHistorySyncRef.current = true;
+      }
       setItems((prev) =>
-        prev.map((item) =>
-          item.id === itemId
-            ? {
-                ...item,
-                status: 'error',
-                errorMessage: msg,
-                mobile: { ...item.mobile, status: 'error' },
-                desktop: { ...item.desktop, status: 'error' },
-              }
-            : item
-        )
+        prev.map((item) => {
+          if (item.id !== itemId) return item;
+          const preservedMobileComment = clearAutoFailureComment(
+            item.mobile.comment,
+            item.mobile.errorMessage || item.errorMessage
+          );
+          const preservedDesktopComment = clearAutoFailureComment(
+            item.desktop.comment,
+            item.desktop.errorMessage || item.errorMessage
+          );
+          return {
+            ...item,
+            status: 'error',
+            errorMessage: msg,
+            mobile: {
+              ...item.mobile,
+              comment: preservedMobileComment || msg,
+              status: 'error',
+              errorMessage: msg,
+            },
+            desktop: {
+              ...item.desktop,
+              comment: preservedDesktopComment || msg,
+              status: 'error',
+              errorMessage: msg,
+            },
+          };
+        })
       );
     }
   };
@@ -384,22 +555,20 @@ export default function HomePage() {
   };
 
   const handleClearAll = () => {
-    if (confirm('Clear all audit results?')) {
-      setItems([]);
-      setViewingHistoricalReport(null);
-      setRateLimitBanner(null);
-      setProgress({
-        total: 0,
-        completed: 0,
-        activeCount: 0,
-        activeUrls: [],
-        current: 0,
-        currentUrl: '',
-        currentStrategy: '',
-        percentage: 0,
-        status: 'idle',
-      });
-    }
+    setItems([]);
+    setViewingHistoricalReport(null);
+    setRateLimitBanner(null);
+    setProgress({
+      total: 0,
+      completed: 0,
+      activeCount: 0,
+      activeUrls: [],
+      current: 0,
+      currentUrl: '',
+      currentStrategy: '',
+      percentage: 0,
+      status: 'idle',
+    });
   };
 
   const failedItemsCount = useMemo(
@@ -426,6 +595,7 @@ export default function HomePage() {
     setItems(snapshot.items);
     setMetadata(snapshot.metadata || DEFAULT_METADATA);
     setViewingHistoricalReport({
+      id: snapshot.id,
       name: snapshot.reportName,
       monthYear: snapshot.monthYear,
       runDate: snapshot.runDate,

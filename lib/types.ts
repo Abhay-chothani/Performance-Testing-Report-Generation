@@ -8,6 +8,14 @@ export interface CoreWebVitals {
   speedIndex?: string;
 }
 
+export interface ReportDiagnosticItem {
+  id: string;
+  title: string;
+  description?: string;
+  displayValue?: string;
+  score: number | null;
+}
+
 export interface AuditMetrics {
   screenType: ScreenType;
   performance: number | null;
@@ -16,9 +24,11 @@ export interface AuditMetrics {
   seo: number | null;
   totalBlockingTime: number | null;
   vitals?: CoreWebVitals;
+  diagnostics?: ReportDiagnosticItem[];
   screenshotUrl: string | null;
   screenshotDataUri?: string | null;
   imgbbUrl?: string | null;
+  directImageUrl?: string | null;
   reportUrl: string;
   comment: string;
   status: 'pending' | 'running' | 'completed' | 'error';
@@ -59,9 +69,11 @@ export interface PageSpeedApiResponse {
     totalBlockingTime: number;
   };
   vitals?: CoreWebVitals;
+  diagnostics?: ReportDiagnosticItem[];
   screenshotDataUri?: string;
   screenshotUrl: string;
   imgbbUrl?: string;
+  directImageUrl?: string;
   reportUrl: string;
   error?: string;
   rateLimited?: boolean;

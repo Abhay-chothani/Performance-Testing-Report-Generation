@@ -309,6 +309,38 @@ export function saveReportSnapshot(snapshot: Partial<SavedReportSnapshot> & { it
   return fullSnapshot;
 }
 
+// Update existing Report Snapshot items & recalculated metrics
+export function updateReportSnapshot(
+  reportId: string,
+  items: PageAuditItem[]
+): SavedReportSnapshot | null {
+  const dir = getStorageDir();
+  const filePath = path.join(dir, REPORTS_FILE);
+  const reports = getAllReports();
+  const idx = reports.findIndex((r) => r.id === reportId);
+  if (idx === -1) return null;
+
+  const metrics = calculateSnapshotMetrics(items);
+  const completedItemsCount = items.filter((item) => item.status === 'completed').length;
+  const status: SavedReportSnapshot['status'] =
+    completedItemsCount === items.length
+      ? 'completed'
+      : completedItemsCount > 0
+      ? 'partial'
+      : 'error';
+
+  const updated: SavedReportSnapshot = {
+    ...reports[idx],
+    ...metrics,
+    items,
+    status,
+  };
+
+  reports[idx] = updated;
+  fs.writeFileSync(filePath, JSON.stringify(reports, null, 2), 'utf-8');
+  return updated;
+}
+
 // Delete Report
 export function deleteReport(reportId: string): SavedReportSnapshot[] {
   const dir = getStorageDir();

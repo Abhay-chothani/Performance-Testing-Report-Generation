@@ -107,6 +107,21 @@ export async function uploadBase64ToImgbb(
         };
       }
 
+      // Fail fast on auth/forbidden/bad-request errors (e.g. code 103) without retrying
+      if (response.status === 400 || response.status === 401 || response.status === 403) {
+        const errorMsg =
+          imgbbJson?.error?.message ||
+          (typeof imgbbJson?.error === 'string' ? imgbbJson.error : JSON.stringify(imgbbJson?.error)) ||
+          `ImgBB upload rejected with HTTP ${response.status}`;
+        console.warn(`[ImgBB] Upload rejected (${response.status}) for ${name}: ${errorMsg}`);
+        return {
+          success: false,
+          url: 'Upload failed',
+          urlViewer: 'Upload failed',
+          error: errorMsg,
+        };
+      }
+
       const isRateLimit = response.status === 429 || (imgbbJson?.error?.message && imgbbJson.error.message.toLowerCase().includes('limit'));
       if (isRateLimit && attempt < MAX_RETRIES) {
         console.warn(`[ImgBB] 429 rate limit hit for ${name}. Waiting ${RETRY_DELAY_MS}ms before retry ${attempt + 1}/${MAX_RETRIES}...`);

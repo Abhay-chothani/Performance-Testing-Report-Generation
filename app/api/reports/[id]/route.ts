@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAllReports, deleteReport } from '@/lib/scheduleStore';
+import { getAllReports, deleteReport, updateReportSnapshot } from '@/lib/scheduleStore';
+import { PageAuditItem } from '@/lib/types';
 
 export async function GET(
   _req: NextRequest,
@@ -17,6 +18,29 @@ export async function GET(
     return NextResponse.json({ report: found });
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Failed to fetch report';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function PATCH(
+  req: NextRequest,
+  { params }: { params: { id: string } }
+) {
+  try {
+    const reportId = params.id;
+    const body = (await req.json()) as { items?: PageAuditItem[] };
+    if (!body || !Array.isArray(body.items)) {
+      return NextResponse.json({ error: 'Valid items array is required' }, { status: 400 });
+    }
+
+    const updated = updateReportSnapshot(reportId, body.items);
+    if (!updated) {
+      return NextResponse.json({ error: 'Report not found' }, { status: 404 });
+    }
+
+    return NextResponse.json({ success: true, report: updated });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Failed to update report';
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

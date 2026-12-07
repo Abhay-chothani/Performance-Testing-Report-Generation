@@ -3,6 +3,9 @@ const nextConfig = {
   reactStrictMode: true,
   experimental: {
     serverComponentsExternalPackages: ['@resvg/resvg-js'],
+    outputFileTracingIncludes: {
+      '/api/**/*': ['./public/fonts/**/*'],
+    },
   },
   webpack: (config, { isServer }) => {
     if (isServer) {

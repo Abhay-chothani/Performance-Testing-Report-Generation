@@ -2,9 +2,10 @@
 
 import React, { useState } from 'react';
 import { PageAuditItem, ScreenType } from '@/lib/types';
-import { getItemDeviceReportUrl } from '@/lib/reportUrl';
-import { ExternalLink, Image as ImageIcon, RotateCw, Edit3, Check } from 'lucide-react';
+import { getItemDeviceReportUrl, toAbsoluteReportUrl } from '@/lib/reportUrl';
+import { ExternalLink, Image as ImageIcon, RotateCw, Edit3, Check, Copy } from 'lucide-react';
 import { ScreenshotModal } from './ScreenshotModal';
+import { useToast } from './ToastProvider';
 
 interface ReportTableProps {
   items: PageAuditItem[];
@@ -40,6 +41,28 @@ export const ReportTable: React.FC<ReportTableProps> = ({
   // Inline editing for page name
   const [editingNameId, setEditingNameId] = useState<string | null>(null);
   const [tempName, setTempName] = useState<string>('');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const { showToast } = useToast();
+
+  const handleCopyReportLink = async (key: string, reportUrl: string) => {
+    const absoluteUrl = toAbsoluteReportUrl(reportUrl);
+    try {
+      await navigator.clipboard.writeText(absoluteUrl);
+      setCopiedKey(key);
+      showToast({
+        type: 'success',
+        title: 'Link Copied',
+        message: 'Google PageSpeed Insights URL copied to clipboard.',
+      });
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000);
+    } catch {
+      showToast({
+        type: 'error',
+        title: 'Copy Failed',
+        message: 'Failed to copy report URL.',
+      });
+    }
+  };
 
   const openScreenshot = (
     item: PageAuditItem,
@@ -300,9 +323,9 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                             </button>
                           </div>
                         )
-                      ) : isMobileRunning ? (
+                      ) : isMobileRunning || (isMobileCompleted && item.mobile.screenshotDataUri) ? (
                         <span className="text-amber-600 font-medium italic text-[11px] flex items-center gap-1">
-                          <RotateCw className="w-3 h-3 animate-spin" /> Generating...
+                          <RotateCw className="w-3 h-3 animate-spin" /> {isMobileCompleted ? 'Uploading...' : 'Generating...'}
                         </span>
                       ) : (
                         <span className="text-slate-400 italic text-[11px]">-</span>
@@ -312,18 +335,32 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                     {/* 11. Link for Detail Description */}
                     <td className="border border-black px-3 py-2 align-middle max-w-[240px]">
                       {isMobileCompleted && mobileReportUrl ? (
-                        <a
-                          href={mobileReportUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-blue-600 hover:text-blue-800 underline truncate block text-[11px] font-mono"
-                          title={mobileReportUrl}
-                        >
-                          {mobileReportUrl}
-                        </a>
-                      ) : isMobileRunning ? (
+                        <div className="flex items-center gap-1.5">
+                          <a
+                            href={mobileReportUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-blue-600 hover:text-blue-800 underline truncate block text-[11px] font-mono"
+                            title={mobileReportUrl}
+                          >
+                            {mobileReportUrl}
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyReportLink(`${item.id}-m`, mobileReportUrl)}
+                            className="text-slate-400 hover:text-emerald-600 p-0.5 shrink-0 transition"
+                            title="Copy PageSpeed report link"
+                          >
+                            {copiedKey === `${item.id}-m` ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      ) : isMobileRunning || (isMobileCompleted && item.mobile.screenshotDataUri) ? (
                         <span className="text-amber-600 font-medium italic text-[11px] flex items-center gap-1">
-                          <RotateCw className="w-3 h-3 animate-spin" /> Generating...
+                          <RotateCw className="w-3 h-3 animate-spin" /> {isMobileCompleted ? 'Uploading...' : 'Generating...'}
                         </span>
                       ) : (
                         <span className="text-slate-400 italic text-[11px]">-</span>
@@ -459,9 +496,9 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                             </button>
                           </div>
                         )
-                      ) : isDesktopRunning ? (
+                      ) : isDesktopRunning || (isDesktopCompleted && item.desktop.screenshotDataUri) ? (
                         <span className="text-amber-600 font-medium italic text-[11px] flex items-center gap-1">
-                          <RotateCw className="w-3 h-3 animate-spin" /> Generating...
+                          <RotateCw className="w-3 h-3 animate-spin" /> {isDesktopCompleted ? 'Uploading...' : 'Generating...'}
                         </span>
                       ) : (
                         <span className="text-slate-400 italic text-[11px]">-</span>
@@ -471,18 +508,32 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                     {/* 11. Link for Detail Description */}
                     <td className="border border-black px-3 py-2 align-middle max-w-[240px]">
                       {isDesktopCompleted && desktopReportUrl ? (
-                        <a
-                          href={desktopReportUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-blue-600 hover:text-blue-800 underline truncate block text-[11px] font-mono"
-                          title={desktopReportUrl}
-                        >
-                          {desktopReportUrl}
-                        </a>
-                      ) : isDesktopRunning ? (
+                        <div className="flex items-center gap-1.5">
+                          <a
+                            href={desktopReportUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-blue-600 hover:text-blue-800 underline truncate block text-[11px] font-mono"
+                            title={desktopReportUrl}
+                          >
+                            {desktopReportUrl}
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyReportLink(`${item.id}-d`, desktopReportUrl)}
+                            className="text-slate-400 hover:text-emerald-600 p-0.5 shrink-0 transition"
+                            title="Copy PageSpeed report link"
+                          >
+                            {copiedKey === `${item.id}-d` ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-600" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      ) : isDesktopRunning || (isDesktopCompleted && item.desktop.screenshotDataUri) ? (
                         <span className="text-amber-600 font-medium italic text-[11px] flex items-center gap-1">
-                          <RotateCw className="w-3 h-3 animate-spin" /> Generating...
+                          <RotateCw className="w-3 h-3 animate-spin" /> {isDesktopCompleted ? 'Uploading...' : 'Generating...'}
                         </span>
                       ) : (
                         <span className="text-slate-400 italic text-[11px]">-</span>

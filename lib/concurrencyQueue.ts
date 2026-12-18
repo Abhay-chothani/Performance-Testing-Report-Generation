@@ -27,14 +27,17 @@ export interface WorkerPoolOptions<T, R> {
     result: R,
     completedCount: number,
     total: number,
-    activeCount: number
+    activeCount: number,
+    activeItems: T[]
   ) => void;
   onItemError?: (
     item: T,
     index: number,
     error: unknown,
     completedCount: number,
-    total: number
+    total: number,
+    activeCount: number,
+    activeItems: T[]
   ) => void;
   isCancelled?: () => boolean;
   signal?: AbortSignal;
@@ -141,13 +144,15 @@ export async function runWorkerPool<T, R>(options: WorkerPoolOptions<T, R>): Pro
 
           if (onItemComplete) {
             try {
+              const remainingActive = Array.from(activeIndices).map((i) => items[i]);
               onItemComplete(
                 currentItem,
                 currentIndex,
                 res,
                 completedCount,
                 total,
-                activeIndices.size
+                activeIndices.size,
+                remainingActive
               );
             } catch (e) {
               console.error('Error in onItemComplete callback:', e);
@@ -160,7 +165,16 @@ export async function runWorkerPool<T, R>(options: WorkerPoolOptions<T, R>): Pro
 
           if (onItemError) {
             try {
-              onItemError(currentItem, currentIndex, err, completedCount, total);
+              const remainingActive = Array.from(activeIndices).map((i) => items[i]);
+              onItemError(
+                currentItem,
+                currentIndex,
+                err,
+                completedCount,
+                total,
+                activeIndices.size,
+                remainingActive
+              );
             } catch (e) {
               console.error('Error in onItemError callback:', e);
             }

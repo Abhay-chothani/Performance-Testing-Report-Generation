@@ -17,10 +17,18 @@ if (!globalForPlaywright.__pwPacer) {
   globalForPlaywright.__pwPacer = { active: 0, lastStartMs: 0, queue: [], rateLimitedUntil: 0 };
 }
 
-async function withPlaywrightSlot<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+async function withPlaywrightSlot<T>(
+  fn: () => Promise<T>,
+  signal?: AbortSignal,
+  requestedConcurrency?: number
+): Promise<T> {
   if (signal?.aborted) {
     throw new Error('Audit cancelled');
   }
+
+  // Respect user-selected concurrency (1 = sequential, 2 = 2 parallel, 3+ = capped at 3 to avoid 429 bursts)
+  const maxActive = Math.min(3, Math.max(1, Math.round(requestedConcurrency ?? 2)));
+  const minSpacingMs = maxActive === 1 ? 3000 : 1500;
 
   const state = globalForPlaywright.__pwPacer!;
   await new Promise<void>((resolve, reject) => {
@@ -34,7 +42,7 @@ async function withPlaywrightSlot<T>(fn: () => Promise<T>, signal?: AbortSignal)
         reject(new Error('Audit cancelled'));
         return;
       }
-      if (state.active < 1) {
+      if (state.active < maxActive) {
         signal?.removeEventListener('abort', onAbort);
         state.active++;
         resolve();
@@ -51,7 +59,7 @@ async function withPlaywrightSlot<T>(fn: () => Promise<T>, signal?: AbortSignal)
       throw new Error('Audit cancelled');
     }
     const now = Date.now();
-    const waitMs = Math.max(0, state.lastStartMs + 3500 - now);
+    const waitMs = Math.max(0, state.lastStartMs + minSpacingMs - now);
     state.lastStartMs = now + waitMs;
     if (waitMs > 0) {
       await new Promise<void>((resolve, reject) => {
@@ -154,7 +162,7 @@ export interface LiveAuditOutput {
 function executePlaywrightOnce(
   targetUrl: string,
   strategy: 'mobile' | 'desktop' | 'both',
-  options?: { deferScreenshotUpload?: boolean; timezone?: string; signal?: AbortSignal }
+  options?: { deferScreenshotUpload?: boolean; timezone?: string; concurrency?: number; signal?: AbortSignal }
 ): Promise<LiveAuditOutput> {
   return withPlaywrightSlot(
     () =>
@@ -314,7 +322,8 @@ function executePlaywrightOnce(
         };
         options?.signal?.addEventListener('abort', onAbort, { once: true });
       }),
-    options?.signal
+    options?.signal,
+    options?.concurrency
   );
 }
 
@@ -327,7 +336,7 @@ function executePlaywrightOnce(
 export async function runPlaywrightLiveAudit(
   targetUrl: string,
   strategy: 'mobile' | 'desktop' | 'both' = 'both',
-  options?: { deferScreenshotUpload?: boolean; timezone?: string; signal?: AbortSignal }
+  options?: { deferScreenshotUpload?: boolean; timezone?: string; concurrency?: number; signal?: AbortSignal }
 ): Promise<LiveAuditOutput> {
   const remoteWs = getRemoteBrowserEndpoint();
   const MAX_RETRIES = 2;
@@ -341,7 +350,8 @@ export async function runPlaywrightLiveAudit(
       if (remoteWs) {
         return await withPlaywrightSlot(
           () => runRemotePlaywrightAudit(targetUrl, strategy, options),
-          options?.signal
+          options?.signal,
+          options?.concurrency
         );
       }
       if (process.env.VERCEL) {

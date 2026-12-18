@@ -114,6 +114,7 @@ export interface PageAuditOptions {
   onDeviceComplete?: (screenType: ScreenType, result: DeviceAuditResult) => void;
   isCancelled?: () => boolean;
   signal?: AbortSignal;
+  concurrency?: number;
 }
 
 function sleepAbortable(ms: number, signal?: AbortSignal): Promise<boolean> {
@@ -197,6 +198,7 @@ export async function auditPageWithRetry(
           strategy: 'both',
           apiKey,
           timezone,
+          concurrency: options?.concurrency,
           timestamp,
           useCachedReference: false,
           deferScreenshotUpload: true,

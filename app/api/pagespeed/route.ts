@@ -265,6 +265,7 @@ export async function POST(req: NextRequest) {
       strategy = 'both',
       apiKey,
       timezone,
+      concurrency,
       useCachedReference = false,
       deferScreenshotUpload = false,
     } = body;
@@ -356,6 +357,7 @@ export async function POST(req: NextRequest) {
       const liveResult = await runPlaywrightLiveAudit(parsedUrl, strategy, {
         deferScreenshotUpload: Boolean(deferScreenshotUpload),
         timezone: typeof timezone === 'string' && timezone.trim() ? timezone.trim() : 'Asia/Kolkata',
+        concurrency: typeof concurrency === 'number' ? concurrency : undefined,
         signal: req.signal,
       });
       if (liveResult.success) {

@@ -317,8 +317,8 @@ export default function HomePage() {
     await runWorkerPool<string, PageAuditItem>({
       items: urls,
       concurrency: cappedConcurrency,
-      staggerDelayMs: 2500,
-      cooldownDelayRangeMs: [1000, 1500],
+      staggerDelayMs: 1200,
+      cooldownDelayRangeMs: [800, 1200],
       signal: controller.signal,
       isCancelled: () => cancelRequestedRef.current || controller.signal.aborted || runId !== auditRunIdRef.current,
       onItemStart: (currentUrl, idx, activeCount, activeUrls) => {
@@ -355,6 +355,7 @@ export default function HomePage() {
 
         const auditRes = await auditPageWithRetry(currentUrl, apiKey, 2, 3000, {
           signal: controller.signal,
+          concurrency: cappedConcurrency,
           isCancelled: () => cancelRequestedRef.current || controller.signal.aborted || runId !== auditRunIdRef.current,
           onDeviceComplete: (screenType, devRes) => {
             applyDeviceAuditUpdate(itemId, currentUrl, screenType, devRes, runId, controller.signal);
@@ -400,21 +401,24 @@ export default function HomePage() {
 
         return initialItems[idx];
       },
-      onItemComplete: (_url, _idx, _result, completedCount, totalCount, activeCount) => {
+      onItemComplete: (_url, _idx, _result, completedCount, totalCount, activeCount, activeUrls) => {
         if (controller.signal.aborted || runId !== auditRunIdRef.current) return;
         setProgress((prev) => ({
           ...prev,
           completed: completedCount,
           activeCount,
+          activeUrls,
           percentage: Math.round((completedCount / totalCount) * 100),
           status: completedCount >= totalCount ? 'completed' : 'running',
         }));
       },
-      onItemError: (_url, _idx, _err, completedCount, totalCount) => {
+      onItemError: (_url, _idx, _err, completedCount, totalCount, activeCount, activeUrls) => {
         if (controller.signal.aborted || runId !== auditRunIdRef.current) return;
         setProgress((prev) => ({
           ...prev,
           completed: completedCount,
+          activeCount,
+          activeUrls,
           percentage: Math.round((completedCount / totalCount) * 100),
         }));
       },

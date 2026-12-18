@@ -13,7 +13,8 @@ import {
   AlertCircle,
   Loader2,
   Bell,
-  Check,
+  Plus,
+  Trash2,
 } from 'lucide-react';
 import { MonthlySchedule, DayOfMonthOption, SavedReportSnapshot } from '@/lib/types';
 import { CustomSelect, CustomSelectOption } from './CustomSelect';
@@ -48,12 +49,13 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
   const [isRunningNow, setIsRunningNow] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  // Load schedules from API
+  // Load schedules from API when modal opens
   useEffect(() => {
     if (!isOpen) return;
 
     setIsLoading(true);
-    fetch('/api/schedules')
+    setMessage(null);
+    fetch('/api/schedules', { cache: 'no-store' })
       .then((res) => res.json())
       .then((data) => {
         if (data.schedules && data.schedules.length > 0) {
@@ -68,6 +70,7 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
           setNotificationEmail(first.notificationEmail || '');
           setWebhookUrl(first.webhookUrl || '');
         } else if (currentUrls.length > 0) {
+          setSelectedScheduleId('');
           setUrlsText(currentUrls.join('\n'));
         }
       })
@@ -78,7 +81,8 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
         }
       })
       .finally(() => setIsLoading(false));
-  }, [isOpen, currentUrls]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -116,8 +120,9 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
     setIsSaving(true);
     setMessage(null);
 
+    const newId = selectedScheduleId || `schedule_${Date.now()}`;
     const schedulePayload: MonthlySchedule = {
-      id: selectedScheduleId || `schedule_${Date.now()}`,
+      id: newId,
       name: name.trim(),
       urls,
       dayOfMonth,
@@ -140,6 +145,7 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
       if (!res.ok) throw new Error(data.error || 'Failed to save schedule');
 
       setSchedules(data.schedules);
+      setSelectedScheduleId(newId);
       setMessage({ type: 'success', text: 'Monthly audit schedule saved successfully!' });
       setTimeout(() => setMessage(null), 3000);
     } catch (err: unknown) {
@@ -147,6 +153,41 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
       setMessage({ type: 'error', text: msg });
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleNewSchedule = () => {
+    setSelectedScheduleId('');
+    setName('');
+    setUrlsText(currentUrls.join('\n'));
+    setDayOfMonth(1);
+    setTimeOfDay('09:00');
+    setStatus('active');
+    setNotificationEmail('');
+    setWebhookUrl('');
+    setMessage(null);
+  };
+
+  const handleDeleteSchedule = async () => {
+    if (!selectedScheduleId) return;
+    try {
+      const res = await fetch(`/api/schedules?id=${encodeURIComponent(selectedScheduleId)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to delete schedule');
+      const nextList: MonthlySchedule[] = data.schedules || [];
+      setSchedules(nextList);
+      if (nextList.length > 0) {
+        handleSelectSchedule(nextList[0].id);
+      } else {
+        handleNewSchedule();
+      }
+      setMessage({ type: 'success', text: 'Schedule deleted.' });
+      setTimeout(() => setMessage(null), 2500);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Delete error';
+      setMessage({ type: 'error', text: msg });
     }
   };
 
@@ -278,6 +319,58 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
               <span>{message.text}</span>
             </div>
           )}
+
+          {/* Saved Schedules Bar (Select / New / Delete) */}
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
+            <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+              <span className="text-xs font-bold text-slate-600 whitespace-nowrap">Schedule:</span>
+              {schedules.length > 0 ? (
+                <CustomSelect<string>
+                  value={selectedScheduleId || '__new__'}
+                  onChange={(val) => {
+                    if (val === '__new__') {
+                      handleNewSchedule();
+                    } else {
+                      handleSelectSchedule(val);
+                    }
+                  }}
+                  options={[
+                    ...schedules.map((s) => ({
+                      value: s.id,
+                      label: `${s.name} (${s.status})`,
+                    })),
+                    ...(selectedScheduleId === '' ? [{ value: '__new__', label: 'New Unsaved Schedule' }] : []),
+                  ]}
+                  className="flex-1"
+                  triggerClassName="w-full"
+                  ariaLabel="Select Schedule"
+                />
+              ) : (
+                <span className="text-xs text-slate-500">New Schedule</span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleNewSchedule}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New</span>
+              </button>
+              {selectedScheduleId && (
+                <button
+                  type="button"
+                  onClick={handleDeleteSchedule}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-rose-50 text-rose-600 border border-slate-300 hover:border-rose-200 transition"
+                  title="Delete selected schedule"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete</span>
+                </button>
+              )}
+            </div>
+          </div>
 
           {/* Schedule Name */}
           <div>
@@ -423,7 +516,7 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
         {/* Footer Actions */}
         <div className="bg-slate-50 p-4 border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shrink-0">
           <div className="text-[11px] text-slate-500 font-mono text-center sm:text-left">
-            Vercel Hourly Cron: <code className="bg-slate-200 px-1.5 py-0.5 rounded text-slate-700">0 * * * *</code>
+            Vercel Daily Cron: <code className="bg-slate-200 px-1.5 py-0.5 rounded text-slate-700">0 0 * * *</code> (05:30 IST)
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">

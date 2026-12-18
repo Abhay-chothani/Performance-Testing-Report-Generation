@@ -1,7 +1,7 @@
 import { MonthlySchedule, PageAuditItem, SavedReportSnapshot, ReportMetadata } from './types';
 import { runWorkerPool } from './concurrencyQueue';
 import { runPlaywrightLiveAudit } from './liveAuditor';
-import { runPageSpeedAudit, derivePageName, findKnownAudit } from './pagespeed';
+import { runPageSpeedAudit, derivePageName } from './pagespeed';
 import { saveReportSnapshot, saveSchedule } from './scheduleStore';
 import {
   buildUnifiedPageSpeedReportUrl,
@@ -22,65 +22,14 @@ async function auditUrlForSchedule(
   const srDesktop = index * 2 + 2;
 
   let pageName = derivePageName(url);
-  const fallbackScreenshot = `https://image.thum.io/get/width/1200/crop/800/${url}`;
 
-  // Check known audit first
-  const known = findKnownAudit(url);
-  if (known) {
-    const mImgbb = known.mobile.screenshotUrl || '';
-    const dImgbb = known.desktop.screenshotUrl || '';
-
-    const baseReportUrl = resolveAnalysisBaseUrl(
-      [known.reportUrl, known.mobile.reportUrl, known.desktop.reportUrl],
-      url
-    );
-    const mReportUrl = normalizeDeviceReportUrl(baseReportUrl, url, 'mobile');
-    const dReportUrl = normalizeDeviceReportUrl(baseReportUrl, url, 'desktop');
-
-    return {
-      id: `audit-${Date.now()}-${index}`,
-      srNoMobile: srMobile,
-      srNoDesktop: srDesktop,
-      pageName: known.pageName,
-      pageUrl: url,
-      analysisBaseUrl: baseReportUrl,
-      reportUrl: baseReportUrl,
-      status: 'completed',
-      mobile: {
-        screenType: 'Mobile',
-        performance: known.mobile.performance,
-        accessibility: known.mobile.accessibility,
-        bestPractices: known.mobile.bestPractices,
-        seo: known.mobile.seo,
-        totalBlockingTime: known.mobile.totalBlockingTime,
-        screenshotUrl: mImgbb,
-        imgbbUrl: mImgbb,
-        screenshotDataUri: known.mobile.screenshotDataUri || undefined,
-        reportUrl: mReportUrl,
-        comment: 'Automated monthly audit',
-        status: 'completed',
-      },
-      desktop: {
-        screenType: 'Desktop',
-        performance: known.desktop.performance,
-        accessibility: known.desktop.accessibility,
-        bestPractices: known.desktop.bestPractices,
-        seo: known.desktop.seo,
-        totalBlockingTime: known.desktop.totalBlockingTime,
-        screenshotUrl: dImgbb,
-        imgbbUrl: dImgbb,
-        screenshotDataUri: known.desktop.screenshotDataUri || undefined,
-        reportUrl: dReportUrl,
-        comment: 'Automated monthly audit',
-        status: 'completed',
-      },
-    };
-  }
-
-  // Run live PageSpeed audits for Mobile & Desktop (Playwright pagespeed.web.dev first for exact report screenshots)
+  // Run live PageSpeed audits for Mobile & Desktop (Playwright/CDP first for real full-page screenshots)
   try {
     try {
-      const liveRes = await runPlaywrightLiveAudit(url, 'both');
+      const liveRes = await runPlaywrightLiveAudit(url, 'both', {
+        deferScreenshotUpload: false,
+        timezone: 'Asia/Kolkata',
+      });
       if (liveRes.success) {
         const resolvedName = liveRes.pageName || pageName;
         const baseReportUrl = resolveAnalysisBaseUrl(
@@ -181,8 +130,8 @@ async function auditUrlForSchedule(
             bestPractices: null,
             seo: null,
             totalBlockingTime: null,
-            screenshotUrl: fallbackScreenshot,
-            imgbbUrl: fallbackScreenshot,
+            screenshotUrl: null,
+            imgbbUrl: null,
             reportUrl: mReportUrl,
             comment: mRes.error || 'Audit failed',
             status: 'error',
@@ -209,8 +158,8 @@ async function auditUrlForSchedule(
             bestPractices: null,
             seo: null,
             totalBlockingTime: null,
-            screenshotUrl: fallbackScreenshot,
-            imgbbUrl: fallbackScreenshot,
+            screenshotUrl: null,
+            imgbbUrl: null,
             reportUrl: dReportUrl,
             comment: dRes.error || 'Audit failed',
             status: 'error',
@@ -239,8 +188,8 @@ async function auditUrlForSchedule(
         bestPractices: null,
         seo: null,
         totalBlockingTime: null,
-        screenshotUrl: fallbackScreenshot,
-        imgbbUrl: fallbackScreenshot,
+        screenshotUrl: null,
+        imgbbUrl: null,
         reportUrl: mReportUrl,
         comment: '',
         status: 'error',
@@ -253,8 +202,8 @@ async function auditUrlForSchedule(
         bestPractices: null,
         seo: null,
         totalBlockingTime: null,
-        screenshotUrl: fallbackScreenshot,
-        imgbbUrl: fallbackScreenshot,
+        screenshotUrl: null,
+        imgbbUrl: null,
         reportUrl: dReportUrl,
         comment: '',
         status: 'error',
@@ -292,7 +241,7 @@ export async function executeScheduleAudit(
       : 'error';
 
   const now = new Date();
-  const monthName = now.toLocaleString('default', { month: 'long' });
+  const monthName = now.toLocaleString('en-US', { month: 'long' });
   const year = now.getFullYear();
   const monthYear = `${monthName} ${year}`;
   const reportDateStr = now.toISOString().split('T')[0];
@@ -306,7 +255,7 @@ export async function executeScheduleAudit(
   };
 
   const snapshot = saveReportSnapshot({
-    scheduleId: schedule.id,
+    scheduleId: schedule.id === 'schedule_temp' ? undefined : schedule.id,
     scheduleName: schedule.name,
     reportName: `${schedule.name} - ${monthYear}`,
     monthYear,
@@ -316,12 +265,14 @@ export async function executeScheduleAudit(
     status: snapshotStatus,
   });
 
-  // Update schedule lastRunAt and nextRunAt
-  const nextMonth = new Date(now);
-  nextMonth.setMonth(nextMonth.getMonth() + 1);
-  schedule.lastRunAt = now.toISOString();
-  schedule.nextRunAt = nextMonth.toISOString();
-  saveSchedule(schedule);
+  // Update schedule lastRunAt and nextRunAt (skip temporary ad-hoc runs)
+  if (schedule.id && schedule.id !== 'schedule_temp') {
+    const nextMonth = new Date(now);
+    nextMonth.setMonth(nextMonth.getMonth() + 1);
+    schedule.lastRunAt = now.toISOString();
+    schedule.nextRunAt = nextMonth.toISOString();
+    saveSchedule(schedule);
+  }
 
   // Send optional webhook notification
   if (schedule.webhookUrl) {

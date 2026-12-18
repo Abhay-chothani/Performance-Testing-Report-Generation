@@ -14,6 +14,13 @@ export async function POST(req: NextRequest) {
 
 async function handleCronTrigger(req: NextRequest) {
   try {
+    const cronSecret = process.env.CRON_SECRET?.trim();
+    const authHeader = req.headers.get('authorization');
+    const isVercelCronHeader = Boolean(req.headers.get('x-vercel-cron'));
+    if (cronSecret && isVercelCronHeader && authHeader !== `Bearer ${cronSecret}`) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
     const { searchParams } = new URL(req.url);
     const force = searchParams.get('force') === 'true';
     const targetScheduleId = searchParams.get('scheduleId');
@@ -24,6 +31,7 @@ async function handleCronTrigger(req: NextRequest) {
     const istTime = new Date(nowUtc.getTime() + 5.5 * 60 * 60 * 1000);
     const istDay = istTime.getUTCDate();
     const istHour = istTime.getUTCHours(); // 0 to 23
+    const istDateStr = istTime.toISOString().split('T')[0];
 
     // Check if today is the last day of the current month
     const nextDay = new Date(istTime);
@@ -38,6 +46,14 @@ async function handleCronTrigger(req: NextRequest) {
       if (force) return true;
       if (targetScheduleId && schedule.id === targetScheduleId) return true;
 
+      // Skip if already executed today (IST)
+      if (schedule.lastRunAt) {
+        const lastIst = new Date(new Date(schedule.lastRunAt).getTime() + 5.5 * 60 * 60 * 1000);
+        if (!isNaN(lastIst.getTime()) && lastIst.toISOString().split('T')[0] === istDateStr) {
+          return false;
+        }
+      }
+
       // Check day of month
       const dayMatches =
         schedule.dayOfMonth === istDay ||
@@ -45,14 +61,15 @@ async function handleCronTrigger(req: NextRequest) {
 
       if (!dayMatches) return false;
 
-      // Check time of day (e.g. "09:00")
+      // Check time of day (e.g. "09:00"), OR match Vercel's daily 00:00 UTC (05:30 IST) cron
       let scheduleHour = 9;
       if (schedule.timeOfDay) {
         const parts = schedule.timeOfDay.split(':');
-        scheduleHour = parseInt(parts[0], 10) || 9;
+        const parsedHour = parseInt(parts[0], 10);
+        if (!Number.isNaN(parsedHour)) scheduleHour = parsedHour;
       }
 
-      return istHour === scheduleHour;
+      return istHour === scheduleHour || istHour === 5;
     });
 
     if (matchingSchedules.length === 0) {

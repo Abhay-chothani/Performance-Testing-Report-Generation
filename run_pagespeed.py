@@ -64,7 +64,8 @@ async def audit(target_url: str, strategy: str = "both"):
             "args": [
                 "--disable-blink-features=AutomationControlled",
                 "--no-sandbox",
-                "--disable-dev-shm-usage"
+                "--disable-dev-shm-usage",
+                "--force-device-scale-factor=1"
             ],
         }
         if os.path.exists(chrome_path):
@@ -73,9 +74,11 @@ async def audit(target_url: str, strategy: str = "both"):
         browser = await p.chromium.launch(**launch_kwargs)
         context = await browser.new_context(
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
-            viewport={"width": 1440, "height": 900}
+            viewport={"width": 1440, "height": 900},
+            device_scale_factor=1
         )
         page = await context.new_page()
+        await page.set_viewport_size({"width": 1440, "height": 900})
 
         encoded = quote(target_url, safe="")
         init_url = (
@@ -191,6 +194,14 @@ async def audit(target_url: str, strategy: str = "both"):
                         }
                     });
                 }''')
+                target_width = await page.evaluate('''() => {
+                    const sw = Math.max(
+                        document.documentElement.scrollWidth || 0,
+                        document.body ? document.body.scrollWidth : 0
+                    );
+                    return Math.min(1920, Math.max(1440, sw));
+                }''')
+                await page.set_viewport_size({"width": target_width, "height": 900})
                 await asyncio.sleep(0.8)
 
             # --- MOBILE AUDIT ---

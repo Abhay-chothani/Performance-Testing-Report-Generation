@@ -146,6 +146,16 @@ async function prepareCleanReportView(page: Page): Promise<void> {
     });
   });
 
+  // Ensure viewport width covers full horizontal scrollWidth (prevents 800px CDP clipping)
+  const targetWidth = await page.evaluate(() => {
+    const sw = Math.max(
+      document.documentElement.scrollWidth || 0,
+      document.body ? document.body.scrollWidth : 0
+    );
+    return Math.min(1920, Math.max(1440, sw));
+  });
+  await page.setViewportSize({ width: targetWidth, height: 900 });
+
   await new Promise((r) => setTimeout(r, 800));
 }
 
@@ -226,8 +236,10 @@ export async function runRemotePlaywrightAudit(
       userAgent:
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
       viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 1,
     });
     const page = await context.newPage();
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     const rateLimitedRef = { hit: false };
     page.on('response', (resp) => {

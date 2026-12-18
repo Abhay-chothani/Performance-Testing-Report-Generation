@@ -28,7 +28,7 @@ def with_form_factor(url_str: str, factor: str) -> str:
     sep = "&" if "?" in cleaned else "?"
     return f"{cleaned}{sep}form_factor={factor}"
 
-async def audit(target_url: str, strategy: str = "both"):
+async def audit(target_url: str, strategy: str = "both", timezone_id: str = "Asia/Kolkata"):
     start = time.time()
     result = {
         "success": False,
@@ -75,7 +75,9 @@ async def audit(target_url: str, strategy: str = "both"):
         context = await browser.new_context(
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
             viewport={"width": 1440, "height": 900},
-            device_scale_factor=1
+            device_scale_factor=1,
+            timezone_id=timezone_id or "Asia/Kolkata",
+            locale="en-US"
         )
         page = await context.new_page()
         await page.set_viewport_size({"width": 1440, "height": 900})
@@ -391,8 +393,9 @@ if __name__ == "__main__":
     url_arg = sys.argv[1]
     out_file = sys.argv[2] if len(sys.argv) > 2 else "current_run_output.json"
     strat_arg = sys.argv[3] if len(sys.argv) > 3 else "both"
+    tz_arg = sys.argv[4] if len(sys.argv) > 4 else "Asia/Kolkata"
 
-    res = asyncio.run(audit(url_arg, strat_arg))
+    res = asyncio.run(audit(url_arg, strat_arg, tz_arg))
     with open(out_file, "w", encoding="utf-8") as f:
         json.dump(res, f)
 

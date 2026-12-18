@@ -126,7 +126,7 @@ export interface LiveAuditOutput {
 function executePlaywrightOnce(
   targetUrl: string,
   strategy: 'mobile' | 'desktop' | 'both',
-  options?: { deferScreenshotUpload?: boolean }
+  options?: { deferScreenshotUpload?: boolean; timezone?: string }
 ): Promise<LiveAuditOutput> {
   return withPlaywrightSlot(
     () =>
@@ -136,9 +136,10 @@ function executePlaywrightOnce(
         const tempOutputPath = path.join(process.cwd(), `.temp_${uniqueId}.json`);
 
         const pythonBin = resolvePythonExecutable();
+        const tz = options?.timezone || 'Asia/Kolkata';
         execFile(
           pythonBin,
-          ['-u', scriptPath, targetUrl, tempOutputPath, strategy],
+          ['-u', scriptPath, targetUrl, tempOutputPath, strategy, tz],
           {
             timeout: 240000,
             maxBuffer: 30 * 1024 * 1024,
@@ -277,7 +278,7 @@ function executePlaywrightOnce(
 export async function runPlaywrightLiveAudit(
   targetUrl: string,
   strategy: 'mobile' | 'desktop' | 'both' = 'both',
-  options?: { deferScreenshotUpload?: boolean }
+  options?: { deferScreenshotUpload?: boolean; timezone?: string }
 ): Promise<LiveAuditOutput> {
   const remoteWs = getRemoteBrowserEndpoint();
   const MAX_RETRIES = 2;

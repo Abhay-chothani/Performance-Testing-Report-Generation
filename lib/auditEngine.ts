@@ -162,6 +162,9 @@ export async function auditPageWithRetry(
 
       const timestamp = Date.now();
       const cacheBuster = `${timestamp}_${Math.random().toString(36).slice(2, 6)}`;
+      const timezone =
+        (typeof Intl !== 'undefined' && Intl.DateTimeFormat().resolvedOptions().timeZone) ||
+        'Asia/Kolkata';
       const res = await fetch(`/api/pagespeed?_t=${cacheBuster}&strategy=both`, {
         method: 'POST',
         cache: 'no-store',
@@ -174,6 +177,7 @@ export async function auditPageWithRetry(
           url,
           strategy: 'both',
           apiKey,
+          timezone,
           timestamp,
           useCachedReference: false,
           deferScreenshotUpload: true,

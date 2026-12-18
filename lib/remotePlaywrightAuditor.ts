@@ -271,7 +271,7 @@ async function extractScoresAndTbt(page: Page) {
 export async function runRemotePlaywrightAudit(
   targetUrl: string,
   strategy: 'mobile' | 'desktop' | 'both' = 'both',
-  options?: { deferScreenshotUpload?: boolean }
+  options?: { deferScreenshotUpload?: boolean; timezone?: string }
 ): Promise<LiveAuditOutput> {
   const wsEndpoint = getRemoteBrowserEndpoint();
   if (!wsEndpoint) {
@@ -289,6 +289,8 @@ export async function runRemotePlaywrightAudit(
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
       viewport: { width: 1440, height: 900 },
       deviceScaleFactor: 1,
+      timezoneId: options?.timezone || 'Asia/Kolkata',
+      locale: 'en-US',
     });
     const page = await context.newPage();
     await page.setViewportSize({ width: 1440, height: 900 });

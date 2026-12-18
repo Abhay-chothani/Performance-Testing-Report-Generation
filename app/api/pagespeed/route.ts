@@ -264,6 +264,7 @@ export async function POST(req: NextRequest) {
       url,
       strategy = 'both',
       apiKey,
+      timezone,
       useCachedReference = false,
       deferScreenshotUpload = false,
     } = body;
@@ -354,6 +355,7 @@ export async function POST(req: NextRequest) {
     try {
       const liveResult = await runPlaywrightLiveAudit(parsedUrl, strategy, {
         deferScreenshotUpload: Boolean(deferScreenshotUpload),
+        timezone: typeof timezone === 'string' && timezone.trim() ? timezone.trim() : 'Asia/Kolkata',
       });
       if (liveResult.success) {
         const pageName = liveResult.pageName || derivePageName(parsedUrl);

@@ -23,6 +23,7 @@ import {
   DeviceAuditResult,
   enqueueBackgroundScreenshotUpload,
 } from '@/lib/auditEngine';
+import { derivePageName, resolveDisplayPageName } from '@/lib/pageName';
 import { History, ArrowLeft, Key, AlertTriangle, RotateCw, ExternalLink } from 'lucide-react';
 
 /**
@@ -94,21 +95,25 @@ export default function HomePage() {
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [historyCount, setHistoryCount] = useState<number>(0);
 
-  // Active Historical Snapshot View
+  // Active Historical Snapshot View & Auto-Saved Run Sync
   const [viewingHistoricalReport, setViewingHistoricalReport] = useState<{
     id: string;
     name: string;
     monthYear: string;
     runDate: string;
   } | null>(null);
+  const activeSavedReportIdRef = useRef<string | null>(null);
   const pendingHistorySyncRef = useRef(false);
+  const itemsRef = useRef<PageAuditItem[]>([]);
+  itemsRef.current = items;
 
-  // Persist re-audit updates back to saved Report History when viewing a snapshot
+  // Persist re-audit or background screenshot upload updates back to saved Report History
   useEffect(() => {
-    if (!pendingHistorySyncRef.current || !viewingHistoricalReport?.id) return;
+    const targetReportId = viewingHistoricalReport?.id || activeSavedReportIdRef.current;
+    if (!pendingHistorySyncRef.current || !targetReportId) return;
     pendingHistorySyncRef.current = false;
 
-    fetch(`/api/reports/${encodeURIComponent(viewingHistoricalReport.id)}`, {
+    fetch(`/api/reports/${encodeURIComponent(targetReportId)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ items }),
@@ -183,9 +188,6 @@ export default function HomePage() {
             ...devRes.metrics,
             comment: preservedComment || devRes.metrics.comment,
           },
-          ...(screenType === 'Mobile' && item.desktop.status === 'pending'
-            ? { desktop: { ...item.desktop, status: 'running' } }
-            : {}),
         };
       })
     );
@@ -211,7 +213,7 @@ export default function HomePage() {
               };
             })
           );
-          if (viewingHistoricalReport?.id) {
+          if (viewingHistoricalReport?.id || activeSavedReportIdRef.current) {
             pendingHistorySyncRef.current = true;
           }
         }
@@ -224,6 +226,7 @@ export default function HomePage() {
     if (urls.length === 0 || isAuditing) return;
 
     cancelRequestedRef.current = false;
+    activeSavedReportIdRef.current = null;
     setIsAuditing(true);
     setViewingHistoricalReport(null);
     setRateLimitBanner(null);
@@ -236,7 +239,7 @@ export default function HomePage() {
         id: `audit-${Date.now()}-${idx}`,
         srNoMobile: srMobile,
         srNoDesktop: srDesktop,
-        pageName: 'Auditing...',
+        pageName: derivePageName(u),
         pageUrl: u,
         status: 'pending',
         mobile: {
@@ -294,7 +297,7 @@ export default function HomePage() {
       isCancelled: () => cancelRequestedRef.current,
       onItemStart: (currentUrl, idx, activeCount, activeUrls) => {
         const itemId = initialItems[idx].id;
-        // Start Mobile first; Desktop stays pending until Mobile completes
+        // Start unified Mobile + Desktop audit session for this URL
         setItems((prev) =>
           prev.map((item) =>
             item.id === itemId
@@ -302,7 +305,7 @@ export default function HomePage() {
                   ...item,
                   status: 'running',
                   mobile: { ...item.mobile, status: 'running' },
-                  desktop: { ...item.desktop, status: 'pending' },
+                  desktop: { ...item.desktop, status: 'running' },
                 }
               : item
           )
@@ -340,6 +343,7 @@ export default function HomePage() {
             return {
               ...item,
               pageName: auditRes.pageName || item.pageName,
+              analysisBaseUrl: auditRes.analysisBaseUrl,
               reportUrl: auditRes.reportUrl,
               mobile: {
                 ...auditRes.mobile,
@@ -388,6 +392,42 @@ export default function HomePage() {
       percentage: 100,
       status: cancelRequestedRef.current ? 'cancelled' : 'completed',
     }));
+
+    // Automatically save completed audit run into Monthly Report History
+    const finalItems = itemsRef.current;
+    const hasCompletedAny = finalItems.some((i) => i.status === 'completed');
+    if (finalItems.length > 0 && (hasCompletedAny || !cancelRequestedRef.current)) {
+      const now = new Date();
+      const monthYear = `${now.toLocaleString('en-US', { month: 'long' })} ${now.getFullYear()}`;
+      const derivedSiteUrl = metadata.siteUrl || urls[0] || '';
+      const siteLabel = metadata.siteName || 'PageSpeed Audit';
+      try {
+        const saveRes = await fetch('/api/reports', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            reportName: `${siteLabel} - ${monthYear}`,
+            monthYear,
+            runDate: now.toISOString(),
+            metadata: {
+              ...metadata,
+              siteUrl: derivedSiteUrl,
+              createdDate: now.toISOString().split('T')[0],
+            },
+            items: finalItems,
+          }),
+        });
+        if (saveRes.ok) {
+          const savedData = await saveRes.json();
+          if (savedData?.report?.id) {
+            activeSavedReportIdRef.current = savedData.report.id;
+            setHistoryCount((c) => c + 1);
+          }
+        }
+      } catch (err) {
+        console.warn('Failed to auto-save audit run to Monthly Report History:', err);
+      }
+    }
   };
 
   // Re-audit an individual item independently without blocking or resetting other rows
@@ -434,7 +474,7 @@ export default function HomePage() {
             reportUrl: '',
             comment: dComment,
             errorMessage: undefined,
-            status: 'pending',
+            status: 'running',
           },
         };
       })
@@ -454,7 +494,7 @@ export default function HomePage() {
         );
       }
 
-      if (viewingHistoricalReport?.id) {
+      if (viewingHistoricalReport?.id || activeSavedReportIdRef.current) {
         pendingHistorySyncRef.current = true;
       }
 
@@ -472,6 +512,7 @@ export default function HomePage() {
           return {
             ...item,
             pageName: auditRes.pageName || item.pageName,
+            analysisBaseUrl: auditRes.analysisBaseUrl,
             reportUrl: auditRes.reportUrl,
             mobile: {
               ...auditRes.mobile,
@@ -494,7 +535,7 @@ export default function HomePage() {
       );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Re-audit failed';
-      if (viewingHistoricalReport?.id) {
+      if (viewingHistoricalReport?.id || activeSavedReportIdRef.current) {
         pendingHistorySyncRef.current = true;
       }
       setItems((prev) =>
@@ -592,7 +633,12 @@ export default function HomePage() {
 
   // View a Saved Historical Report
   const handleViewHistoricalReport = (snapshot: SavedReportSnapshot) => {
-    setItems(snapshot.items);
+    setItems(
+      snapshot.items.map((item) => ({
+        ...item,
+        pageName: resolveDisplayPageName(item.pageName, item.pageUrl),
+      }))
+    );
     setMetadata(snapshot.metadata || DEFAULT_METADATA);
     setViewingHistoricalReport({
       id: snapshot.id,
@@ -818,6 +864,17 @@ export default function HomePage() {
         isOpen={isHistoryModalOpen}
         onClose={() => setIsHistoryModalOpen(false)}
         onViewReport={handleViewHistoricalReport}
+        onRerunReport={(report) => {
+          const reportUrls = report.items.map((i) => i.pageUrl).filter(Boolean);
+          if (reportUrls.length === 0) return;
+          setUrlsText(reportUrls.join('\n'));
+          if (report.metadata) {
+            setMetadata(report.metadata);
+          }
+          setIsHistoryModalOpen(false);
+          void handleRunAudit(reportUrls);
+        }}
+        onReportsChanged={(count) => setHistoryCount(count)}
       />
 
       {/* Footer */}

@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { MonthlySchedule, SavedReportSnapshot, PageAuditItem, ReportMetadata } from './types';
-import { DEMO_ITEMS, DEMO_URLS, DEFAULT_METADATA } from './demoData';
+import { DEMO_URLS } from './demoData';
 
 // Determine storage directory
 function getStorageDir(): string {
@@ -74,100 +74,6 @@ function getDefaultSchedule(): MonthlySchedule {
   };
 }
 
-// Generate seeded historical reports
-function getDefaultReports(): SavedReportSnapshot[] {
-  const base11Items = DEMO_ITEMS.slice(0, 11);
-
-  // November 2026 (Recent)
-  const novMetrics = calculateSnapshotMetrics(base11Items);
-  const novReport: SavedReportSnapshot = {
-    id: 'report_2026_11',
-    scheduleId: 'schedule_default_gd',
-    scheduleName: 'Giriraj Digital Monthly QA',
-    reportName: 'Giriraj Digital Monthly QA - November 2026',
-    monthYear: 'November 2026',
-    runDate: '2026-11-01T09:00:00.000Z',
-    ...novMetrics,
-    metadata: {
-      ...DEFAULT_METADATA,
-      createdDate: '2026-11-01',
-    },
-    items: base11Items,
-    status: 'completed',
-  };
-
-  // October 2026 (Slightly lower mobile score, so Nov has +▲)
-  const octItems: PageAuditItem[] = base11Items.map((item, idx) => ({
-    ...item,
-    id: `oct_${idx}`,
-    mobile: {
-      ...item.mobile,
-      performance: Math.max(30, (item.mobile.performance ?? 80) - (idx % 2 === 0 ? 4 : 2)),
-      accessibility: Math.max(70, (item.mobile.accessibility ?? 90) - 2),
-      bestPractices: Math.max(70, (item.mobile.bestPractices ?? 90) - 1),
-      seo: 98,
-      totalBlockingTime: (item.mobile.totalBlockingTime ?? 100) + 40,
-    },
-    desktop: {
-      ...item.desktop,
-      performance: Math.max(50, (item.desktop.performance ?? 90) - (idx % 3 === 0 ? 3 : 1)),
-      accessibility: item.desktop.accessibility,
-      bestPractices: item.desktop.bestPractices,
-      seo: 100,
-      totalBlockingTime: (item.desktop.totalBlockingTime ?? 50) + 20,
-    },
-  }));
-  const octMetrics = calculateSnapshotMetrics(octItems);
-  const octReport: SavedReportSnapshot = {
-    id: 'report_2026_10',
-    scheduleId: 'schedule_default_gd',
-    scheduleName: 'Giriraj Digital Monthly QA',
-    reportName: 'Giriraj Digital Monthly QA - October 2026',
-    monthYear: 'October 2026',
-    runDate: '2026-10-01T09:00:00.000Z',
-    ...octMetrics,
-    metadata: {
-      ...DEFAULT_METADATA,
-      createdDate: '2026-10-01',
-    },
-    items: octItems,
-    status: 'completed',
-  };
-
-  // September 2026
-  const sepItems: PageAuditItem[] = octItems.map((item, idx) => ({
-    ...item,
-    id: `sep_${idx}`,
-    mobile: {
-      ...item.mobile,
-      performance: Math.max(25, (item.mobile.performance ?? 75) - (idx % 2 === 0 ? 5 : 3)),
-      totalBlockingTime: (item.mobile.totalBlockingTime ?? 140) + 50,
-    },
-    desktop: {
-      ...item.desktop,
-      performance: Math.max(45, (item.desktop.performance ?? 85) - 2),
-    },
-  }));
-  const sepMetrics = calculateSnapshotMetrics(sepItems);
-  const sepReport: SavedReportSnapshot = {
-    id: 'report_2026_09',
-    scheduleId: 'schedule_default_gd',
-    scheduleName: 'Giriraj Digital Monthly QA',
-    reportName: 'Giriraj Digital Monthly QA - September 2026',
-    monthYear: 'September 2026',
-    runDate: '2026-09-01T09:00:00.000Z',
-    ...sepMetrics,
-    metadata: {
-      ...DEFAULT_METADATA,
-      createdDate: '2026-09-01',
-    },
-    items: sepItems,
-    status: 'completed',
-  };
-
-  return [novReport, octReport, sepReport];
-}
-
 // Read Schedules
 export function getAllSchedules(): MonthlySchedule[] {
   try {
@@ -226,27 +132,24 @@ export function deleteSchedule(scheduleId: string): MonthlySchedule[] {
   return schedules;
 }
 
-// Read Reports
+// Read Reports (strictly dynamic, no static mock seeding)
 export function getAllReports(): SavedReportSnapshot[] {
   try {
     const dir = getStorageDir();
     const filePath = path.join(dir, REPORTS_FILE);
     if (!fs.existsSync(filePath)) {
-      const defaultReports = getDefaultReports();
-      fs.writeFileSync(filePath, JSON.stringify(defaultReports, null, 2), 'utf-8');
-      return defaultReports;
+      fs.writeFileSync(filePath, '[]', 'utf-8');
+      return [];
     }
     const raw = fs.readFileSync(filePath, 'utf-8');
     const reports = JSON.parse(raw);
-    if (!Array.isArray(reports) || reports.length === 0) {
-      const defaultReports = getDefaultReports();
-      fs.writeFileSync(filePath, JSON.stringify(defaultReports, null, 2), 'utf-8');
-      return defaultReports;
+    if (!Array.isArray(reports)) {
+      return [];
     }
     return reports;
   } catch (err) {
     console.error('Error reading reports:', err);
-    return getDefaultReports();
+    return [];
   }
 }
 
@@ -285,21 +188,37 @@ export function saveReportSnapshot(snapshot: Partial<SavedReportSnapshot> & { it
 
   const metrics = calculateSnapshotMetrics(snapshot.items);
   const now = new Date();
-  const monthName = now.toLocaleString('default', { month: 'long' });
-  const year = now.getFullYear();
+  const runIso = snapshot.runDate || now.toISOString();
+  const runDateObj = new Date(runIso);
+  const validDate = isNaN(runDateObj.getTime()) ? now : runDateObj;
+  const monthName = validDate.toLocaleString('en-US', { month: 'long' });
+  const year = validDate.getFullYear();
   const monthYear = snapshot.monthYear || `${monthName} ${year}`;
+  const timestampIso = now.toISOString();
+
+  const completedItemsCount = snapshot.items.filter((item) => item.status === 'completed').length;
+  const derivedStatus: SavedReportSnapshot['status'] =
+    completedItemsCount === snapshot.items.length
+      ? 'completed'
+      : completedItemsCount > 0
+      ? 'partial'
+      : 'error';
 
   const fullSnapshot: SavedReportSnapshot = {
     id: snapshot.id || `report_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
     scheduleId: snapshot.scheduleId,
-    scheduleName: snapshot.scheduleName || snapshot.metadata.siteName || 'Giriraj Digital Monthly QA',
-    reportName: snapshot.reportName || `${snapshot.scheduleName || snapshot.metadata.siteName || 'Giriraj Digital'} - ${monthYear}`,
+    scheduleName: snapshot.scheduleName || snapshot.metadata.siteName || 'Live Audit Run',
+    reportName:
+      snapshot.reportName ||
+      `${snapshot.scheduleName || snapshot.metadata.siteName || 'PageSpeed Audit'} - ${monthYear}`,
     monthYear,
-    runDate: snapshot.runDate || now.toISOString(),
+    runDate: runIso,
+    createdAt: snapshot.createdAt || timestampIso,
+    updatedAt: timestampIso,
     ...metrics,
     metadata: snapshot.metadata,
     items: snapshot.items,
-    status: snapshot.status || 'completed',
+    status: snapshot.status || derivedStatus,
   };
 
   // Prepend new report
@@ -332,6 +251,7 @@ export function updateReportSnapshot(
   const updated: SavedReportSnapshot = {
     ...reports[idx],
     ...metrics,
+    updatedAt: new Date().toISOString(),
     items,
     status,
   };

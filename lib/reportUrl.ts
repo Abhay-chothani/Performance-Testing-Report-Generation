@@ -254,6 +254,46 @@ export function toAbsoluteReportUrl(
 }
 
 /**
+ * Strips `form_factor` from a PageSpeed Insights URL so it can serve as a
+ * unified `analysisBaseUrl` (e.g. `https://pagespeed.web.dev/analysis/<slug>/<id>`).
+ * Returns null if the input is not a valid `pagespeed.web.dev` URL.
+ */
+export function stripFormFactor(reportUrl: string | null | undefined): string | null {
+  const raw = (reportUrl || '').trim();
+  if (!raw || isInternalReportUrl(raw)) return null;
+
+  try {
+    const parsed = new URL(raw);
+    if (parsed.hostname !== 'pagespeed.web.dev') return null;
+    parsed.searchParams.delete('form_factor');
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves the canonical unified `analysisBaseUrl` for a tested page,
+ * preferring an `/analysis/<slug>/<id>` URL if present, and never returning
+ * localhost or internal `/analysis/...` URLs.
+ */
+export function resolveAnalysisBaseUrl(
+  candidates: Array<string | null | undefined>,
+  fallbackPageUrl: string
+): string {
+  let firstValid: string | null = null;
+  for (const candidate of candidates) {
+    const clean = stripFormFactor(candidate);
+    if (!clean) continue;
+    if (/\/analysis\/[^/]+\/[a-z0-9]+/i.test(clean)) {
+      return clean;
+    }
+    if (!firstValid) firstValid = clean;
+  }
+  return firstValid || buildUnifiedPageSpeedReportUrl(fallbackPageUrl);
+}
+
+/**
  * Ensures a report URL points to the official Google PageSpeed Insights URL
  * (`https://pagespeed.web.dev/...`) targeting the requested `form_factor` (`mobile` or `desktop`).
  * Any legacy internal `/analysis/...` or `localhost` URL is replaced with the official PageSpeed URL.
@@ -263,16 +303,9 @@ export function normalizeDeviceReportUrl(
   fallbackPageUrl: string,
   strategy: 'mobile' | 'desktop'
 ): string {
-  const raw = (reportUrl || '').trim();
-  if (!raw || isInternalReportUrl(raw)) {
-    return buildDevicePageSpeedReportUrl(fallbackPageUrl, strategy);
-  }
-
+  const base = stripFormFactor(reportUrl) || buildUnifiedPageSpeedReportUrl(fallbackPageUrl);
   try {
-    const parsed = new URL(raw);
-    if (parsed.hostname !== 'pagespeed.web.dev') {
-      return buildDevicePageSpeedReportUrl(fallbackPageUrl, strategy);
-    }
+    const parsed = new URL(base);
     parsed.searchParams.set('form_factor', strategy);
     return parsed.toString();
   } catch {
@@ -281,26 +314,41 @@ export function normalizeDeviceReportUrl(
 }
 
 /**
- * Resolves the device-specific report URL for a Mobile or Desktop row.
+ * Resolves the device-specific report URL for a Mobile or Desktop row
+ * from the item's single unified `analysisBaseUrl` (or `reportUrl`).
  */
 export function getItemDeviceReportUrl(
-  item: Pick<PageAuditItem, 'pageUrl' | 'mobile' | 'desktop'> & { reportUrl?: string },
+  item: Pick<PageAuditItem, 'pageUrl' | 'mobile' | 'desktop'> & {
+    analysisBaseUrl?: string;
+    reportUrl?: string;
+  },
   strategy: 'mobile' | 'desktop'
 ): string {
-  const deviceUrl = strategy === 'mobile' ? item.mobile?.reportUrl : item.desktop?.reportUrl;
-  const candidate = deviceUrl || item.reportUrl;
-  return normalizeDeviceReportUrl(candidate, item.pageUrl, strategy);
+  const baseUrl = resolveAnalysisBaseUrl(
+    [
+      item.analysisBaseUrl,
+      item.reportUrl,
+      item.mobile?.reportUrl,
+      item.desktop?.reportUrl,
+    ],
+    item.pageUrl
+  );
+  return normalizeDeviceReportUrl(baseUrl, item.pageUrl, strategy);
 }
 
 /**
- * Resolves an absolute report URL for Excel, Google Sheets, and Copy Link actions.
+ * Resolves an absolute Google PageSpeed Insights report URL for Excel, Google Sheets, and Copy Link actions.
+ * Never returns localhost or internal URLs.
  */
 export function getItemAbsoluteReportUrl(
-  item: Pick<PageAuditItem, 'pageUrl' | 'mobile' | 'desktop'> & { reportUrl?: string },
+  item: Pick<PageAuditItem, 'pageUrl' | 'mobile' | 'desktop'> & {
+    analysisBaseUrl?: string;
+    reportUrl?: string;
+  },
   strategy: 'mobile' | 'desktop',
-  explicitOrigin?: string | null
+  _explicitOrigin?: string | null
 ): string {
-  return toAbsoluteReportUrl(getItemDeviceReportUrl(item, strategy), explicitOrigin);
+  return getItemDeviceReportUrl(item, strategy);
 }
 
 const SESSION_INDEX_KEY = 'gd_session_report_keys_v1';

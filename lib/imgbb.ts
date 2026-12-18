@@ -57,12 +57,7 @@ export async function uploadBase64ToImgbb(
     };
   }
 
-  const formData = new URLSearchParams();
-  formData.append('key', apiKey);
-  formData.append('image', rawBase64);
-  formData.append('name', name);
-
-  const MAX_RETRIES = 2;
+  const MAX_RETRIES = 3;
   const RETRY_DELAY_MS = 2000;
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
@@ -72,20 +67,23 @@ export async function uploadBase64ToImgbb(
     try {
       timeoutId = setTimeout(() => controller.abort('ImgBB upload timed out after 90s'), 90000);
 
+      const multipart = new FormData();
+      multipart.append('key', apiKey);
+      multipart.append('image', rawBase64);
+      multipart.append('name', name);
+
       // Attempt the official ImgBB API endpoint first; also support https://imgbb.com if mocked
       let response: Response;
       try {
         response = await fetch('https://api.imgbb.com/1/upload', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: formData.toString(),
+          body: multipart,
           signal: controller.signal,
         });
       } catch (endpointErr) {
         response = await fetch('https://imgbb.com', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-          body: formData.toString(),
+          body: multipart,
           signal: controller.signal,
         });
       }
@@ -122,10 +120,14 @@ export async function uploadBase64ToImgbb(
         };
       }
 
-      const isRateLimit = response.status === 429 || (imgbbJson?.error?.message && imgbbJson.error.message.toLowerCase().includes('limit'));
-      if (isRateLimit && attempt < MAX_RETRIES) {
-        console.warn(`[ImgBB] 429 rate limit hit for ${name}. Waiting ${RETRY_DELAY_MS}ms before retry ${attempt + 1}/${MAX_RETRIES}...`);
-        await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+      const isTransient =
+        response.status === 429 ||
+        response.status >= 500 ||
+        (imgbbJson?.error?.message && imgbbJson.error.message.toLowerCase().includes('limit'));
+      if (isTransient && attempt < MAX_RETRIES) {
+        const delay = RETRY_DELAY_MS * Math.pow(2, attempt);
+        console.warn(`[ImgBB] Transient error (${response.status}) for ${name}. Waiting ${delay}ms before retry ${attempt + 1}/${MAX_RETRIES}...`);
+        await new Promise((r) => setTimeout(r, delay));
         continue;
       }
 

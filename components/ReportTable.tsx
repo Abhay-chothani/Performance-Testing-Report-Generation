@@ -2,7 +2,8 @@
 
 import React, { useState } from 'react';
 import { PageAuditItem, ScreenType } from '@/lib/types';
-import { getItemDeviceReportUrl, toAbsoluteReportUrl } from '@/lib/reportUrl';
+import { getItemDeviceReportUrl } from '@/lib/reportUrl';
+import { resolveDisplayPageName } from '@/lib/pageName';
 import { ExternalLink, Image as ImageIcon, RotateCw, Edit3, Check, Copy } from 'lucide-react';
 import { ScreenshotModal } from './ScreenshotModal';
 import { useToast } from './ToastProvider';
@@ -14,6 +15,66 @@ interface ReportTableProps {
   onReauditUrl?: (url: string, itemId: string) => void;
   isAuditing?: boolean;
 }
+
+const FINISHED_AUDIT_STATUSES = new Set(['completed', 'error', 'failed', 'stopped']);
+const RUNNING_AUDIT_STATUSES = new Set(['running', 'generating', 'loading']);
+
+/**
+ * Determines whether the row's Re-audit action is ready, currently generating,
+ * or still queued/pending so queued rows cannot trigger duplicate audits.
+ */
+function getReauditButtonState(
+  item: PageAuditItem,
+  isRowLoading: boolean
+): {
+  disabled: boolean;
+  isGenerating: boolean;
+  title: string;
+} {
+  const itemStatus = String(item.status || 'pending').toLowerCase();
+  const mobileStatus = String(item.mobile?.status || 'pending').toLowerCase();
+  const desktopStatus = String(item.desktop?.status || 'pending').toLowerCase();
+
+  const isGenerating =
+    isRowLoading ||
+    RUNNING_AUDIT_STATUSES.has(itemStatus) ||
+    RUNNING_AUDIT_STATUSES.has(mobileStatus) ||
+    RUNNING_AUDIT_STATUSES.has(desktopStatus);
+
+  if (isGenerating) {
+    return {
+      disabled: true,
+      isGenerating: true,
+      title: 'Audit in progress...',
+    };
+  }
+
+  const areBothFinished =
+    FINISHED_AUDIT_STATUSES.has(itemStatus) &&
+    FINISHED_AUDIT_STATUSES.has(mobileStatus) &&
+    FINISHED_AUDIT_STATUSES.has(desktopStatus);
+
+  if (areBothFinished) {
+    return {
+      disabled: false,
+      isGenerating: false,
+      title: 'Re-audit URL',
+    };
+  }
+
+  return {
+    disabled: true,
+    isGenerating: false,
+    title: 'Audit not started yet',
+  };
+}
+
+const METRIC_HEADER_CLASS =
+  'border border-black px-2 py-2.5 text-center w-[130px] min-w-[130px] max-w-[130px] whitespace-normal leading-tight align-middle';
+const METRIC_CELL_CLASS =
+  'border border-black px-2 py-1.5 text-center w-[130px] min-w-[130px] max-w-[130px] align-middle';
+const METRIC_BOX_BASE =
+  'w-full max-w-[84px] h-8 mx-auto rounded-md flex items-center justify-center text-sm transition-all';
 
 export const ReportTable: React.FC<ReportTableProps> = ({
   items,
@@ -45,9 +106,8 @@ export const ReportTable: React.FC<ReportTableProps> = ({
   const { showToast } = useToast();
 
   const handleCopyReportLink = async (key: string, reportUrl: string) => {
-    const absoluteUrl = toAbsoluteReportUrl(reportUrl);
     try {
-      await navigator.clipboard.writeText(absoluteUrl);
+      await navigator.clipboard.writeText(reportUrl);
       setCopiedKey(key);
       showToast({
         type: 'success',
@@ -92,6 +152,27 @@ export const ReportTable: React.FC<ReportTableProps> = ({
     return 'bg-[#FF0000] text-white font-bold';
   };
 
+  const renderMetricCell = (
+    value: number | null,
+    isLoading: boolean,
+    isTbt: boolean = false
+  ) => {
+    const isEmptyOrLoading = isLoading || value === null || value === undefined;
+    const boxStyle = isEmptyOrLoading
+      ? 'bg-slate-50 text-slate-400 font-normal'
+      : isTbt
+      ? 'bg-slate-100/80 text-slate-800 font-semibold font-mono'
+      : getScoreCellStyle(value, false);
+
+    return (
+      <td className={METRIC_CELL_CLASS}>
+        <div className={`${METRIC_BOX_BASE} ${boxStyle}`}>
+          {isLoading ? '...' : value !== null && value !== undefined ? `${value}` : '-'}
+        </div>
+      </td>
+    );
+  };
+
   if (items.length === 0) {
     return (
       <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-500 shadow-sm">
@@ -118,11 +199,11 @@ export const ReportTable: React.FC<ReportTableProps> = ({
               <th className="border border-black px-4 py-2.5 text-left min-w-[200px] whitespace-nowrap">Page Name</th>
               <th className="border border-black px-4 py-2.5 text-left min-w-[280px] whitespace-nowrap">Page URL</th>
               <th className="border border-black px-3 py-2.5 text-center w-24 whitespace-nowrap">Screen Type</th>
-              <th className="border border-black px-3 py-2.5 text-center w-24 whitespace-nowrap">Performance</th>
-              <th className="border border-black px-3 py-2.5 text-center w-24 whitespace-nowrap">Accessibility</th>
-              <th className="border border-black px-3 py-2.5 text-center w-24 whitespace-nowrap">Best Practices</th>
-              <th className="border border-black px-3 py-2.5 text-center w-24 whitespace-nowrap">SEO</th>
-              <th className="border border-black px-3 py-2.5 text-right w-36 whitespace-nowrap">Total Blocking Time (ms)</th>
+              <th className={METRIC_HEADER_CLASS}>Performance</th>
+              <th className={METRIC_HEADER_CLASS}>Accessibility</th>
+              <th className={METRIC_HEADER_CLASS}>Best Practices</th>
+              <th className={METRIC_HEADER_CLASS}>SEO</th>
+              <th className={METRIC_HEADER_CLASS}>Total Blocking Time (ms)</th>
               <th className="border border-black px-3 py-2.5 text-left min-w-[170px] whitespace-nowrap">Links</th>
               <th className="border border-black px-3 py-2.5 text-left min-w-[220px] whitespace-nowrap">Link for Detail Description</th>
               <th className="border border-black px-3 py-2.5 text-left min-w-[200px] whitespace-nowrap">Comment</th>
@@ -156,6 +237,7 @@ export const ReportTable: React.FC<ReportTableProps> = ({
 
               // Row loading state (either Mobile or Desktop is auditing)
               const isRowLoading = isMobileRunning || isDesktopRunning;
+              const reauditState = getReauditButtonState(item, isRowLoading);
               const mobileReportUrl = getItemDeviceReportUrl(item, 'mobile');
               const desktopReportUrl = getItemDeviceReportUrl(item, 'desktop');
 
@@ -201,7 +283,7 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                         </div>
                       ) : (
                         <div className="flex items-center justify-between gap-1">
-                          <span>{item.pageName || 'Home page'}</span>
+                          <span>{resolveDisplayPageName(item.pageName, item.pageUrl)}</span>
                           <button
                             type="button"
                             onClick={() => {
@@ -240,50 +322,12 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                       </span>
                     </td>
 
-                    {/* 5. Performance */}
-                    <td
-                      className={`border border-black px-2 py-2 text-center align-middle text-sm transition-all ${getScoreCellStyle(
-                        item.mobile.performance,
-                        isMobileRunning
-                      )}`}
-                    >
-                      {isMobileRunning ? '...' : item.mobile.performance !== null ? item.mobile.performance : '-'}
-                    </td>
-
-                    {/* 6. Accessibility */}
-                    <td
-                      className={`border border-black px-2 py-2 text-center align-middle text-sm transition-all ${getScoreCellStyle(
-                        item.mobile.accessibility,
-                        isMobileRunning
-                      )}`}
-                    >
-                      {isMobileRunning ? '...' : item.mobile.accessibility !== null ? item.mobile.accessibility : '-'}
-                    </td>
-
-                    {/* 7. Best Practices */}
-                    <td
-                      className={`border border-black px-2 py-2 text-center align-middle text-sm transition-all ${getScoreCellStyle(
-                        item.mobile.bestPractices,
-                        isMobileRunning
-                      )}`}
-                    >
-                      {isMobileRunning ? '...' : item.mobile.bestPractices !== null ? item.mobile.bestPractices : '-'}
-                    </td>
-
-                    {/* 8. SEO */}
-                    <td
-                      className={`border border-black px-2 py-2 text-center align-middle text-sm transition-all ${getScoreCellStyle(
-                        item.mobile.seo,
-                        isMobileRunning
-                      )}`}
-                    >
-                      {isMobileRunning ? '...' : item.mobile.seo !== null ? item.mobile.seo : '-'}
-                    </td>
-
-                    {/* 9. Total Blocking Time (ms) */}
-                    <td className="border border-black px-3 py-2 text-right font-mono font-medium text-slate-800 align-middle">
-                      {isMobileRunning ? '...' : item.mobile.totalBlockingTime !== null ? `${item.mobile.totalBlockingTime}` : '-'}
-                    </td>
+                    {/* 5-9. Performance, Accessibility, Best Practices, SEO, Total Blocking Time (ms) */}
+                    {renderMetricCell(item.mobile.performance, isMobileRunning)}
+                    {renderMetricCell(item.mobile.accessibility, isMobileRunning)}
+                    {renderMetricCell(item.mobile.bestPractices, isMobileRunning)}
+                    {renderMetricCell(item.mobile.seo, isMobileRunning)}
+                    {renderMetricCell(item.mobile.totalBlockingTime, isMobileRunning, true)}
 
                     {/* 10. Links (ImgBB screenshot link) */}
                     <td className="border border-black px-3 py-2 align-middle max-w-[200px]">
@@ -386,12 +430,25 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                       >
                         <button
                           type="button"
-                          disabled={Boolean(isRowLoading)}
-                          onClick={() => onReauditUrl(item.pageUrl, item.id)}
-                          className="p-1.5 text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition disabled:opacity-40 disabled:cursor-not-allowed"
-                          title={isRowLoading ? 'Re-auditing in progress...' : 'Re-audit this URL'}
+                          disabled={reauditState.disabled}
+                          onClick={() => {
+                            if (!reauditState.disabled) {
+                              onReauditUrl(item.pageUrl, item.id);
+                            }
+                          }}
+                          className={`p-1.5 rounded-lg transition ${
+                            reauditState.disabled
+                              ? 'text-slate-400 opacity-40 cursor-not-allowed'
+                              : 'text-slate-500 hover:text-emerald-600 hover:bg-emerald-50 cursor-pointer'
+                          }`}
+                          title={reauditState.title}
+                          aria-label={reauditState.title}
                         >
-                          <RotateCw className={`w-3.5 h-3.5 ${isRowLoading ? 'animate-spin text-emerald-600' : ''}`} />
+                          <RotateCw
+                            className={`w-3.5 h-3.5 ${
+                              reauditState.isGenerating ? 'animate-spin text-emerald-600' : ''
+                            }`}
+                          />
                         </button>
                       </td>
                     )}
@@ -413,50 +470,12 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                       </span>
                     </td>
 
-                    {/* 5. Performance */}
-                    <td
-                      className={`border border-black px-2 py-2 text-center align-middle text-sm transition-all ${getScoreCellStyle(
-                        item.desktop.performance,
-                        isDesktopRunning
-                      )}`}
-                    >
-                      {isDesktopRunning ? '...' : item.desktop.performance !== null ? item.desktop.performance : '-'}
-                    </td>
-
-                    {/* 6. Accessibility */}
-                    <td
-                      className={`border border-black px-2 py-2 text-center align-middle text-sm transition-all ${getScoreCellStyle(
-                        item.desktop.accessibility,
-                        isDesktopRunning
-                      )}`}
-                    >
-                      {isDesktopRunning ? '...' : item.desktop.accessibility !== null ? item.desktop.accessibility : '-'}
-                    </td>
-
-                    {/* 7. Best Practices */}
-                    <td
-                      className={`border border-black px-2 py-2 text-center align-middle text-sm transition-all ${getScoreCellStyle(
-                        item.desktop.bestPractices,
-                        isDesktopRunning
-                      )}`}
-                    >
-                      {isDesktopRunning ? '...' : item.desktop.bestPractices !== null ? item.desktop.bestPractices : '-'}
-                    </td>
-
-                    {/* 8. SEO */}
-                    <td
-                      className={`border border-black px-2 py-2 text-center align-middle text-sm transition-all ${getScoreCellStyle(
-                        item.desktop.seo,
-                        isDesktopRunning
-                      )}`}
-                    >
-                      {isDesktopRunning ? '...' : item.desktop.seo !== null ? item.desktop.seo : '-'}
-                    </td>
-
-                    {/* 9. Total Blocking Time (ms) */}
-                    <td className="border border-black px-3 py-2 text-right font-mono font-medium text-slate-800 align-middle">
-                      {isDesktopRunning ? '...' : item.desktop.totalBlockingTime !== null ? `${item.desktop.totalBlockingTime}` : '-'}
-                    </td>
+                    {/* 5-9. Performance, Accessibility, Best Practices, SEO, Total Blocking Time (ms) */}
+                    {renderMetricCell(item.desktop.performance, isDesktopRunning)}
+                    {renderMetricCell(item.desktop.accessibility, isDesktopRunning)}
+                    {renderMetricCell(item.desktop.bestPractices, isDesktopRunning)}
+                    {renderMetricCell(item.desktop.seo, isDesktopRunning)}
+                    {renderMetricCell(item.desktop.totalBlockingTime, isDesktopRunning, true)}
 
                     {/* 10. Links (ImgBB screenshot link) */}
                     <td className="border border-black px-3 py-2 align-middle max-w-[200px]">

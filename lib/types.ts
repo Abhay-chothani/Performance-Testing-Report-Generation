@@ -42,6 +42,7 @@ export interface PageAuditItem {
   srNoDesktop: number;
   pageName: string;
   pageUrl: string;
+  analysisBaseUrl?: string;
   reportUrl?: string;
   mobile: AuditMetrics;
   desktop: AuditMetrics;
@@ -74,6 +75,7 @@ export interface PageSpeedApiResponse {
   screenshotUrl: string;
   imgbbUrl?: string;
   directImageUrl?: string;
+  analysisBaseUrl?: string;
   reportUrl: string;
   error?: string;
   rateLimited?: boolean;
@@ -117,6 +119,8 @@ export interface SavedReportSnapshot {
   reportName: string;
   monthYear: string; // e.g. "November 2026"
   runDate: string; // ISO string
+  createdAt?: string;
+  updatedAt?: string;
   totalUrls: number;
   totalAudits: number;
   avgMobilePerformance: number;

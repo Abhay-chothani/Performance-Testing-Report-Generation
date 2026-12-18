@@ -2,14 +2,14 @@
 const nextConfig = {
   reactStrictMode: true,
   experimental: {
-    serverComponentsExternalPackages: ['@resvg/resvg-js'],
+    serverComponentsExternalPackages: ['@resvg/resvg-js', 'playwright-core'],
     outputFileTracingIncludes: {
       '/api/**/*': ['./public/fonts/**/*'],
     },
   },
   webpack: (config, { isServer }) => {
     if (isServer) {
-      config.externals = [...(config.externals || []), '@resvg/resvg-js'];
+      config.externals = [...(config.externals || []), '@resvg/resvg-js', 'playwright-core'];
     }
     return config;
   },

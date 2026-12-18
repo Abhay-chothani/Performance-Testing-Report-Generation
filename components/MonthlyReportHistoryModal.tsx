@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   History,
   Download,
@@ -12,10 +12,13 @@ import {
   Minus,
   Calendar,
   X,
-  FileSpreadsheet,
   Trash2,
   RefreshCw,
   Loader2,
+  Search,
+  RotateCw,
+  Clock,
+  Globe,
 } from 'lucide-react';
 import { SavedReportSnapshot } from '@/lib/types';
 import { exportToExcelFile } from '@/lib/excelExport';
@@ -25,25 +28,51 @@ interface MonthlyReportHistoryModalProps {
   isOpen: boolean;
   onClose: () => void;
   onViewReport: (report: SavedReportSnapshot) => void;
+  onRerunReport?: (report: SavedReportSnapshot) => void;
+  onReportsChanged?: (count: number) => void;
+}
+
+interface MonthGroup {
+  monthYear: string;
+  sortTimestamp: number;
+  reports: SavedReportSnapshot[];
+  totalRuns: number;
+  totalPages: number;
+  avgMobilePerformance: number;
+  avgDesktopPerformance: number;
+  lastUpdatedAt: string;
+}
+
+function deriveMonthYear(report: SavedReportSnapshot): string {
+  if (report.monthYear && report.monthYear.trim()) return report.monthYear.trim();
+  const d = new Date(report.runDate || report.createdAt || Date.now());
+  if (isNaN(d.getTime())) return 'Unknown Month';
+  return `${d.toLocaleString('en-US', { month: 'long' })} ${d.getFullYear()}`;
 }
 
 export const MonthlyReportHistoryModal: React.FC<MonthlyReportHistoryModalProps> = ({
   isOpen,
   onClose,
   onViewReport,
+  onRerunReport,
+  onReportsChanged,
 }) => {
   const [reports, setReports] = useState<SavedReportSnapshot[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [selectedMonth, setSelectedMonth] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const { showToast } = useToast();
 
   const fetchReports = async () => {
     setIsLoading(true);
     try {
-      const res = await fetch('/api/reports');
+      const res = await fetch('/api/reports', { cache: 'no-store' });
       const data = await res.json();
-      if (data.reports) {
+      if (Array.isArray(data.reports)) {
         setReports(data.reports);
+        onReportsChanged?.(data.reports.length);
       }
     } catch (err) {
       console.error('Failed to fetch reports:', err);
@@ -54,16 +83,115 @@ export const MonthlyReportHistoryModal: React.FC<MonthlyReportHistoryModalProps>
 
   useEffect(() => {
     if (isOpen) {
-      fetchReports();
+      void fetchReports();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
+
+  // Dynamically extract available Month/Year tabs in reverse chronological order
+  const availableMonths = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of reports) {
+      const label = deriveMonthYear(r);
+      const ts = new Date(r.updatedAt || r.runDate || r.createdAt || 0).getTime();
+      const prev = map.get(label) ?? 0;
+      if (ts > prev) map.set(label, ts);
+    }
+    return Array.from(map.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([monthYear]) => monthYear);
+  }, [reports]);
+
+  // Reset selectedMonth if it no longer exists (e.g. after deleting last report in that month)
+  useEffect(() => {
+    if (selectedMonth !== 'all' && !availableMonths.includes(selectedMonth)) {
+      setSelectedMonth('all');
+    }
+  }, [availableMonths, selectedMonth]);
+
+  // Filter reports by selected month and search query (domain/project/report name/page URL)
+  const filteredReports = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return reports.filter((r) => {
+      const monthLabel = deriveMonthYear(r);
+      if (selectedMonth !== 'all' && monthLabel !== selectedMonth) {
+        return false;
+      }
+      if (!q) return true;
+
+      const matchesMeta =
+        (r.reportName || '').toLowerCase().includes(q) ||
+        (r.scheduleName || '').toLowerCase().includes(q) ||
+        (r.metadata?.siteName || '').toLowerCase().includes(q) ||
+        (r.metadata?.siteUrl || '').toLowerCase().includes(q) ||
+        monthLabel.toLowerCase().includes(q);
+
+      if (matchesMeta) return true;
+
+      return (r.items || []).some(
+        (item) =>
+          (item.pageUrl || '').toLowerCase().includes(q) ||
+          (item.pageName || '').toLowerCase().includes(q)
+      );
+    });
+  }, [reports, selectedMonth, searchQuery]);
+
+  // Group filtered reports by Month & Year in reverse chronological order with summary metrics
+  const monthGroups = useMemo<MonthGroup[]>(() => {
+    const groupsMap = new Map<string, SavedReportSnapshot[]>();
+    for (const r of filteredReports) {
+      const key = deriveMonthYear(r);
+      const list = groupsMap.get(key) || [];
+      list.push(r);
+      groupsMap.set(key, list);
+    }
+
+    const groups: MonthGroup[] = [];
+    for (const [monthYear, groupReports] of Array.from(groupsMap.entries())) {
+      const sortedReports = [...groupReports].sort(
+        (a, b) =>
+          new Date(b.updatedAt || b.runDate || b.createdAt || 0).getTime() -
+          new Date(a.updatedAt || a.runDate || a.createdAt || 0).getTime()
+      );
+      const totalRuns = sortedReports.length;
+      const totalPages = sortedReports.reduce((sum, r) => sum + (r.totalUrls || r.items?.length || 0), 0);
+      const avgMobilePerformance = totalRuns
+        ? Math.round(
+            sortedReports.reduce((sum, r) => sum + (r.avgMobilePerformance || 0), 0) / totalRuns
+          )
+        : 0;
+      const avgDesktopPerformance = totalRuns
+        ? Math.round(
+            sortedReports.reduce((sum, r) => sum + (r.avgDesktopPerformance || 0), 0) / totalRuns
+          )
+        : 0;
+
+      const latestReport = sortedReports[0];
+      const lastUpdatedAt =
+        latestReport?.updatedAt || latestReport?.runDate || latestReport?.createdAt || '';
+      const sortTimestamp = new Date(lastUpdatedAt || 0).getTime();
+
+      groups.push({
+        monthYear,
+        sortTimestamp,
+        reports: sortedReports,
+        totalRuns,
+        totalPages,
+        avgMobilePerformance,
+        avgDesktopPerformance,
+        lastUpdatedAt,
+      });
+    }
+
+    return groups.sort((a, b) => b.sortTimestamp - a.sortTimestamp);
+  }, [filteredReports]);
 
   if (!isOpen) return null;
 
   const handleDownloadExcel = async (report: SavedReportSnapshot) => {
     setDownloadingId(report.id);
     try {
-      const filename = `PageSpeed_QA_Report_${report.monthYear.replace(/\s+/g, '_')}_${report.metadata?.siteName?.replace(/[^a-zA-Z0-9_-]/g, '_') || 'Giriraj_Digital'}.xlsx`;
+      const filename = `PageSpeed_QA_Report_${deriveMonthYear(report).replace(/\s+/g, '_')}_${report.metadata?.siteName?.replace(/[^a-zA-Z0-9_-]/g, '_') || 'Audit'}.xlsx`;
       await exportToExcelFile(report.items, report.metadata, filename);
       showToast({
         type: 'success',
@@ -83,14 +211,30 @@ export const MonthlyReportHistoryModal: React.FC<MonthlyReportHistoryModalProps>
   };
 
   const handleDelete = async (reportId: string, name: string) => {
-    if (!confirm(`Are you sure you want to delete the report snapshot for "${name}"?`)) return;
+    setDeletingId(reportId);
     try {
-      const res = await fetch(`/api/reports/${reportId}`, { method: 'DELETE' });
+      const res = await fetch(`/api/reports/${encodeURIComponent(reportId)}`, { method: 'DELETE' });
       if (res.ok) {
-        setReports((prev) => prev.filter((r) => r.id !== reportId));
+        setReports((prev) => {
+          const next = prev.filter((r) => r.id !== reportId);
+          onReportsChanged?.(next.length);
+          return next;
+        });
+        showToast({
+          type: 'success',
+          title: 'Report Deleted',
+          message: `Removed "${name}" from history.`,
+        });
       }
     } catch (err) {
       console.error('Delete error:', err);
+      showToast({
+        type: 'error',
+        title: 'Delete Failed',
+        message: 'Could not delete report snapshot.',
+      });
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -100,19 +244,32 @@ export const MonthlyReportHistoryModal: React.FC<MonthlyReportHistoryModalProps>
     return 'bg-[#FF0000] text-white';
   };
 
+  const formatTimestamp = (iso?: string) => {
+    if (!iso) return '-';
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return '-';
+    return d.toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
+
   const renderTrend = (diff?: number) => {
     if (diff === undefined || diff === null) return null;
     if (diff > 0) {
       return (
         <span className="inline-flex items-center gap-0.5 text-xs font-bold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
-          <TrendingUp className="w-3 h-3" /> ▲ +{diff}
+          <TrendingUp className="w-3 h-3" /> +{diff}
         </span>
       );
     }
     if (diff < 0) {
       return (
         <span className="inline-flex items-center gap-0.5 text-xs font-bold text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded border border-rose-200">
-          <TrendingDown className="w-3 h-3" /> ▼ {diff}
+          <TrendingDown className="w-3 h-3" /> {diff}
         </span>
       );
     }
@@ -129,7 +286,7 @@ export const MonthlyReportHistoryModal: React.FC<MonthlyReportHistoryModalProps>
       onClick={onClose}
     >
       <div
-        className="bg-white w-[95vw] sm:w-full max-w-4xl max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl shadow-2xl border border-slate-200"
+        className="bg-white w-[95vw] sm:w-full max-w-5xl max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl shadow-2xl border border-slate-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -142,11 +299,11 @@ export const MonthlyReportHistoryModal: React.FC<MonthlyReportHistoryModalProps>
               <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-base sm:text-lg font-bold">Monthly Report History</h2>
                 <span className="text-xs px-2 py-0.5 rounded-full font-bold bg-teal-500/20 text-teal-300 border border-teal-500/30 whitespace-nowrap">
-                  {reports.length} Monthly Snapshots
+                  {reports.length} {reports.length === 1 ? 'Saved Run' : 'Saved Runs'}
                 </span>
               </div>
               <p className="text-xs text-slate-400 truncate sm:whitespace-normal">
-                View past monthly runs, compare performance trends, and download original Excel (.xlsx) files
+                Automatically grouped by Month &amp; Year from live and scheduled PageSpeed audits
               </p>
             </div>
           </div>
@@ -165,167 +322,283 @@ export const MonthlyReportHistoryModal: React.FC<MonthlyReportHistoryModalProps>
               type="button"
               onClick={onClose}
               className="text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition"
+              aria-label="Close"
             >
               <X className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        {/* Content List */}
-        <div className="p-4 sm:p-6 overflow-y-auto overscroll-contain space-y-4 flex-1 min-h-0 bg-slate-50/50">
+        {/* Dynamic Filter Bar (Month/Year Tabs + Domain/URL Search) */}
+        {reports.length > 0 && (
+          <div className="px-4 sm:px-6 py-3 bg-white border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+            {/* Month/Year Pills */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+              <button
+                type="button"
+                onClick={() => setSelectedMonth('all')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition ${
+                  selectedMonth === 'all'
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                All Months ({reports.length})
+              </button>
+              {availableMonths.map((month) => (
+                <button
+                  key={month}
+                  type="button"
+                  onClick={() => setSelectedMonth(month)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition ${
+                    selectedMonth === month
+                      ? 'bg-teal-600 text-white'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                  }`}
+                >
+                  {month}
+                </button>
+              ))}
+            </div>
+
+            {/* Search by Domain, Project, or Page URL */}
+            <div className="relative w-full sm:w-64 shrink-0">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter by domain or URL..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder-slate-400 focus:outline-none focus:border-teal-500 focus:bg-white"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Content List Grouped by Month & Year */}
+        <div className="p-4 sm:p-6 overflow-y-auto overscroll-contain space-y-6 flex-1 min-h-0 bg-slate-50/50">
           {isLoading && reports.length === 0 ? (
             <div className="py-16 text-center text-slate-400">
               <Loader2 className="w-8 h-8 animate-spin mx-auto mb-2 text-teal-500" />
-              <p className="text-sm">Loading monthly report snapshots...</p>
+              <p className="text-sm">Loading monthly report history...</p>
             </div>
           ) : reports.length === 0 ? (
-            <div className="py-16 text-center bg-white rounded-2xl border border-slate-200">
+            <div className="py-16 text-center bg-white rounded-2xl border border-slate-200 px-6">
               <Calendar className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-              <h3 className="font-bold text-slate-700 text-sm">No Saved Reports Found</h3>
+              <h3 className="font-bold text-slate-700 text-sm">No Audit Runs Saved Yet</h3>
+              <p className="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+                Run a PageSpeed audit from the dashboard or configure a monthly schedule. Completed runs are automatically saved and grouped by Month &amp; Year here.
+              </p>
+            </div>
+          ) : monthGroups.length === 0 ? (
+            <div className="py-14 text-center bg-white rounded-2xl border border-slate-200 px-6">
+              <Search className="w-10 h-10 text-slate-300 mx-auto mb-2" />
+              <h3 className="font-bold text-slate-700 text-sm">No Matching Audits</h3>
               <p className="text-xs text-slate-500 mt-1">
-                Run an audit or configure a recurring monthly schedule to generate snapshots.
+                No saved audits match the selected month or search filter.
               </p>
             </div>
           ) : (
-            reports.map((report) => {
-              const runDateFormatted = new Date(report.runDate).toLocaleDateString('en-US', {
-                year: 'numeric',
-                month: 'short',
-                day: 'numeric',
-                hour: '2-digit',
-                minute: '2-digit',
-              });
-
-              return (
-                <div
-                  key={report.id}
-                  className="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm hover:shadow-md transition flex flex-col md:flex-row md:items-center justify-between gap-5"
-                >
-                  {/* Left: Month Year & Meta */}
-                  <div className="space-y-1.5 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="text-base font-extrabold text-slate-900">{report.monthYear}</h3>
-                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
-                        {report.scheduleName || report.metadata?.siteName || 'Giriraj Digital QA'}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-3 text-xs text-slate-500 flex-wrap">
-                      <span className="flex items-center gap-1 font-mono">
-                        <Calendar className="w-3.5 h-3.5 text-slate-400" />
-                        Run: {runDateFormatted}
-                      </span>
-                      <span>•</span>
-                      <span className="font-semibold text-slate-700">
-                        {report.totalUrls} URLs ({report.totalAudits} Device Audits)
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-4 pt-1 text-[11px] text-slate-500">
-                      <span>
-                        Acc: <strong className="text-slate-700">{report.avgMobileAccessibility}</strong>
-                      </span>
-                      <span>
-                        BP: <strong className="text-slate-700">{report.avgMobileBestPractices}</strong>
-                      </span>
-                      <span>
-                        SEO: <strong className="text-slate-700">{report.avgMobileSeo}</strong>
-                      </span>
-                      <span>
-                        TBT: <strong className="text-slate-700">{report.avgMobileTbt} ms</strong>
-                      </span>
-                    </div>
+            monthGroups.map((group) => (
+              <section key={group.monthYear} className="space-y-3">
+                {/* Month Group Header + Dynamic Summary Metrics */}
+                <div className="bg-white rounded-xl px-4 py-3 border border-slate-200 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <Calendar className="w-4 h-4 text-teal-600 shrink-0" />
+                    <h3 className="text-sm font-extrabold text-slate-900">{group.monthYear}</h3>
+                    <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                      {group.totalRuns} {group.totalRuns === 1 ? 'Run' : 'Runs'} • {group.totalPages}{' '}
+                      {group.totalPages === 1 ? 'Page' : 'Pages'}
+                    </span>
                   </div>
 
-                  {/* Middle: Scores with Trend Indicators */}
-                  <div className="flex flex-wrap items-center justify-around sm:justify-start gap-3 sm:gap-4 bg-slate-50 p-3 rounded-xl border border-slate-200">
-                    {/* Mobile Score */}
-                    <div className="text-center min-w-[96px] sm:min-w-[110px]">
-                      <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-slate-600 mb-1">
-                        <Smartphone className="w-3.5 h-3.5 text-blue-600" />
-                        <span>Mobile</span>
-                      </div>
-                      <div className="flex items-center justify-center gap-1.5">
-                        <span
-                          className={`text-sm font-extrabold px-2.5 py-0.5 rounded-md ${getScoreBadge(
-                            report.avgMobilePerformance
-                          )}`}
-                        >
-                          {report.avgMobilePerformance}
-                        </span>
-                        {renderTrend(report.trends?.mobilePerformanceDiff)}
-                      </div>
-                    </div>
-
-                    <div className="hidden sm:block w-px h-10 bg-slate-200" />
-
-                    {/* Desktop Score */}
-                    <div className="text-center min-w-[96px] sm:min-w-[110px]">
-                      <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-slate-600 mb-1">
-                        <Monitor className="w-3.5 h-3.5 text-purple-600" />
-                        <span>Desktop</span>
-                      </div>
-                      <div className="flex items-center justify-center gap-1.5">
-                        <span
-                          className={`text-sm font-extrabold px-2.5 py-0.5 rounded-md ${getScoreBadge(
-                            report.avgDesktopPerformance
-                          )}`}
-                        >
-                          {report.avgDesktopPerformance}
-                        </span>
-                        {renderTrend(report.trends?.desktopPerformanceDiff)}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Right: Actions (View Report & Download Excel) */}
-                  <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end">
-                    {/* View Report */}
-                    <button
-                      type="button"
-                      onClick={() => onViewReport(report)}
-                      className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200 transition"
-                      title="Load this month's full 12-column table"
-                    >
-                      <Eye className="w-3.5 h-3.5 text-teal-600" />
-                      <span>View Report</span>
-                    </button>
-
-                    {/* Download Excel */}
-                    <button
-                      type="button"
-                      disabled={downloadingId === report.id}
-                      onClick={() => handleDownloadExcel(report)}
-                      className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/20 transition disabled:opacity-50"
-                      title="Download formatted Book.xlsx spreadsheet"
-                    >
-                      {downloadingId === report.id ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Download className="w-3.5 h-3.5" />
-                      )}
-                      <span>Download Excel</span>
-                    </button>
-
-                    {/* Delete Snapshot */}
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(report.id, report.monthYear)}
-                      className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition"
-                      title="Delete snapshot"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                  <div className="flex items-center gap-3 text-xs flex-wrap">
+                    <span className="inline-flex items-center gap-1 text-slate-600">
+                      <Smartphone className="w-3.5 h-3.5 text-blue-600" />
+                      Avg Mobile:
+                      <strong
+                        className={`px-1.5 py-0.5 rounded text-[11px] ${getScoreBadge(
+                          group.avgMobilePerformance
+                        )}`}
+                      >
+                        {group.avgMobilePerformance}
+                      </strong>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-slate-600">
+                      <Monitor className="w-3.5 h-3.5 text-purple-600" />
+                      Avg Desktop:
+                      <strong
+                        className={`px-1.5 py-0.5 rounded text-[11px] ${getScoreBadge(
+                          group.avgDesktopPerformance
+                        )}`}
+                      >
+                        {group.avgDesktopPerformance}
+                      </strong>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 font-mono">
+                      <Clock className="w-3 h-3" />
+                      Updated {formatTimestamp(group.lastUpdatedAt)}
+                    </span>
                   </div>
                 </div>
-              );
-            })
+
+                {/* Reports within this Month */}
+                <div className="space-y-3">
+                  {group.reports.map((report) => {
+                    const displayUpdated = formatTimestamp(report.updatedAt || report.runDate);
+
+                    return (
+                      <div
+                        key={report.id}
+                        className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200 shadow-sm hover:shadow-md transition flex flex-col md:flex-row md:items-center justify-between gap-4"
+                      >
+                        {/* Left: Domain/Project & Timestamp */}
+                        <div className="space-y-1.5 flex-1 min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h4 className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                              {report.reportName}
+                            </h4>
+                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                              {report.metadata?.siteName || report.scheduleName || 'Audit Run'}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-3 text-xs text-slate-500 flex-wrap">
+                            {report.metadata?.siteUrl && (
+                              <span className="flex items-center gap-1 font-mono text-[11px] truncate max-w-xs">
+                                <Globe className="w-3 h-3 text-slate-400 shrink-0" />
+                                {report.metadata.siteUrl}
+                              </span>
+                            )}
+                            <span className="flex items-center gap-1 font-mono text-[11px]">
+                              <Clock className="w-3 h-3 text-slate-400" />
+                              {displayUpdated}
+                            </span>
+                            <span className="font-semibold text-slate-700">
+                              {report.totalUrls} {report.totalUrls === 1 ? 'URL' : 'URLs'} ({report.totalAudits} Audits)
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-4 pt-1 text-[11px] text-slate-500 flex-wrap">
+                            <span>
+                              Acc: <strong className="text-slate-700">{report.avgMobileAccessibility}</strong>
+                            </span>
+                            <span>
+                              BP: <strong className="text-slate-700">{report.avgMobileBestPractices}</strong>
+                            </span>
+                            <span>
+                              SEO: <strong className="text-slate-700">{report.avgMobileSeo}</strong>
+                            </span>
+                            <span>
+                              TBT: <strong className="text-slate-700">{report.avgMobileTbt} ms</strong>
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Middle: Scores with Trend Indicators */}
+                        <div className="flex flex-wrap items-center justify-around sm:justify-start gap-3 sm:gap-4 bg-slate-50 p-3 rounded-xl border border-slate-200 shrink-0">
+                          <div className="text-center min-w-[92px]">
+                            <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-slate-600 mb-1">
+                              <Smartphone className="w-3.5 h-3.5 text-blue-600" />
+                              <span>Mobile</span>
+                            </div>
+                            <div className="flex items-center justify-center gap-1.5">
+                              <span
+                                className={`text-sm font-extrabold px-2.5 py-0.5 rounded-md ${getScoreBadge(
+                                  report.avgMobilePerformance
+                                )}`}
+                              >
+                                {report.avgMobilePerformance}
+                              </span>
+                              {renderTrend(report.trends?.mobilePerformanceDiff)}
+                            </div>
+                          </div>
+
+                          <div className="hidden sm:block w-px h-10 bg-slate-200" />
+
+                          <div className="text-center min-w-[92px]">
+                            <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-slate-600 mb-1">
+                              <Monitor className="w-3.5 h-3.5 text-purple-600" />
+                              <span>Desktop</span>
+                            </div>
+                            <div className="flex items-center justify-center gap-1.5">
+                              <span
+                                className={`text-sm font-extrabold px-2.5 py-0.5 rounded-md ${getScoreBadge(
+                                  report.avgDesktopPerformance
+                                )}`}
+                              >
+                                {report.avgDesktopPerformance}
+                              </span>
+                              {renderTrend(report.trends?.desktopPerformanceDiff)}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Right: Actions */}
+                        <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onViewReport(report)}
+                            className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200 transition"
+                            title="Load into main report table"
+                          >
+                            <Eye className="w-3.5 h-3.5 text-teal-600" />
+                            <span>View</span>
+                          </button>
+
+                          {onRerunReport && (
+                            <button
+                              type="button"
+                              onClick={() => onRerunReport(report)}
+                              className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200 transition"
+                              title="Re-run all URLs in this report"
+                            >
+                              <RotateCw className="w-3.5 h-3.5 text-blue-600" />
+                              <span>Re-run</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={downloadingId === report.id}
+                            onClick={() => handleDownloadExcel(report)}
+                            className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm shadow-emerald-600/20 transition disabled:opacity-50"
+                            title="Download formatted Excel (.xlsx) spreadsheet"
+                          >
+                            {downloadingId === report.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Download className="w-3.5 h-3.5" />
+                            )}
+                            <span>Excel</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={deletingId === report.id}
+                            onClick={() => handleDelete(report.id, report.reportName)}
+                            className="p-2 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-xl transition disabled:opacity-50"
+                            title="Delete history record"
+                          >
+                            {deletingId === report.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ))
           )}
         </div>
 
         {/* Footer */}
-        <div className="bg-slate-100 p-4 border-t border-slate-200 text-center text-xs text-slate-500">
-          Trend indicators (▲ / ▼) reflect score changes compared against the previous month&apos;s audit run.
+        <div className="bg-slate-100 p-4 border-t border-slate-200 text-center text-xs text-slate-500 shrink-0">
+          Trend indicators (+ / -) compare each run&apos;s average performance against the previous saved run.
         </div>
       </div>
     </div>

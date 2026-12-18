@@ -2,12 +2,12 @@ import { MonthlySchedule, PageAuditItem, SavedReportSnapshot, ReportMetadata } f
 import { runWorkerPool } from './concurrencyQueue';
 import { runPlaywrightLiveAudit } from './liveAuditor';
 import { runPageSpeedAudit, derivePageName, findKnownAudit } from './pagespeed';
-import { createAndUploadPageSpeedCard } from './pagespeedCardGenerator';
 import { saveReportSnapshot, saveSchedule } from './scheduleStore';
 import {
   buildUnifiedPageSpeedReportUrl,
   buildDevicePageSpeedReportUrl,
   normalizeDeviceReportUrl,
+  resolveAnalysisBaseUrl,
 } from './reportUrl';
 
 /**
@@ -27,37 +27,15 @@ async function auditUrlForSchedule(
   // Check known audit first
   const known = findKnownAudit(url);
   if (known) {
-    let mImgbb = known.mobile.screenshotUrl;
-    let mDataUri: string | undefined = known.mobile.screenshotDataUri || undefined;
+    const mImgbb = known.mobile.screenshotUrl || '';
+    const dImgbb = known.desktop.screenshotUrl || '';
 
-    if (!mImgbb || !mImgbb.startsWith('https://ibb.co')) {
-      const mCard = await createAndUploadPageSpeedCard({
-        url,
-        strategy: 'mobile',
-        pageName: known.pageName,
-        scores: known.mobile,
-      });
-      mImgbb = mCard.imgbbUrl;
-      mDataUri = mCard.dataUri;
-    }
-
-    let dImgbb = known.desktop.screenshotUrl;
-    let dDataUri: string | undefined = known.desktop.screenshotDataUri || undefined;
-
-    if (!dImgbb || !dImgbb.startsWith('https://ibb.co')) {
-      const dCard = await createAndUploadPageSpeedCard({
-        url,
-        strategy: 'desktop',
-        pageName: known.pageName,
-        scores: known.desktop,
-      });
-      dImgbb = dCard.imgbbUrl;
-      dDataUri = dCard.dataUri;
-    }
-
-    const baseReportUrl = buildUnifiedPageSpeedReportUrl(url);
-    const mReportUrl = normalizeDeviceReportUrl(known.mobile.reportUrl, url, 'mobile');
-    const dReportUrl = normalizeDeviceReportUrl(known.desktop.reportUrl, url, 'desktop');
+    const baseReportUrl = resolveAnalysisBaseUrl(
+      [known.reportUrl, known.mobile.reportUrl, known.desktop.reportUrl],
+      url
+    );
+    const mReportUrl = normalizeDeviceReportUrl(baseReportUrl, url, 'mobile');
+    const dReportUrl = normalizeDeviceReportUrl(baseReportUrl, url, 'desktop');
 
     return {
       id: `audit-${Date.now()}-${index}`,
@@ -65,6 +43,7 @@ async function auditUrlForSchedule(
       srNoDesktop: srDesktop,
       pageName: known.pageName,
       pageUrl: url,
+      analysisBaseUrl: baseReportUrl,
       reportUrl: baseReportUrl,
       status: 'completed',
       mobile: {
@@ -76,7 +55,7 @@ async function auditUrlForSchedule(
         totalBlockingTime: known.mobile.totalBlockingTime,
         screenshotUrl: mImgbb,
         imgbbUrl: mImgbb,
-        screenshotDataUri: mDataUri,
+        screenshotDataUri: known.mobile.screenshotDataUri || undefined,
         reportUrl: mReportUrl,
         comment: 'Automated monthly audit',
         status: 'completed',
@@ -90,7 +69,7 @@ async function auditUrlForSchedule(
         totalBlockingTime: known.desktop.totalBlockingTime,
         screenshotUrl: dImgbb,
         imgbbUrl: dImgbb,
-        screenshotDataUri: dDataUri,
+        screenshotDataUri: known.desktop.screenshotDataUri || undefined,
         reportUrl: dReportUrl,
         comment: 'Automated monthly audit',
         status: 'completed',
@@ -104,9 +83,12 @@ async function auditUrlForSchedule(
       const liveRes = await runPlaywrightLiveAudit(url, 'both');
       if (liveRes.success) {
         const resolvedName = liveRes.pageName || pageName;
-        const baseReportUrl = liveRes.reportUrl || buildUnifiedPageSpeedReportUrl(url);
-        const mReportUrl = normalizeDeviceReportUrl(liveRes.mobile.reportUrl, url, 'mobile');
-        const dReportUrl = normalizeDeviceReportUrl(liveRes.desktop.reportUrl, url, 'desktop');
+        const baseReportUrl = resolveAnalysisBaseUrl(
+          [liveRes.analysisBaseUrl, liveRes.reportUrl, liveRes.desktop.reportUrl, liveRes.mobile.reportUrl],
+          url
+        );
+        const mReportUrl = normalizeDeviceReportUrl(baseReportUrl, url, 'mobile');
+        const dReportUrl = normalizeDeviceReportUrl(baseReportUrl, url, 'desktop');
 
         return {
           id: `audit-${Date.now()}-${index}`,
@@ -114,6 +96,7 @@ async function auditUrlForSchedule(
           srNoDesktop: srDesktop,
           pageName: resolvedName,
           pageUrl: url,
+          analysisBaseUrl: baseReportUrl,
           reportUrl: baseReportUrl,
           status: 'completed',
           mobile: {
@@ -163,33 +146,9 @@ async function auditUrlForSchedule(
 
     pageName = (mOk ? mRes.pageName : undefined) || (dOk ? dRes.pageName : undefined) || pageName;
 
-    // Generate crisp 1000x780 Google PageSpeed Insights Summary Card images & upload to ImgBB for succeeded devices
-    const [mCard, dCard] = await Promise.all([
-      mOk
-        ? createAndUploadPageSpeedCard({
-            url,
-            strategy: 'mobile',
-            pageName,
-            scores: mRes.metrics,
-            vitals: mRes.vitals,
-            thumbnailDataUri: mRes.screenshotDataUri,
-          })
-        : Promise.resolve(null),
-      dOk
-        ? createAndUploadPageSpeedCard({
-            url,
-            strategy: 'desktop',
-            pageName,
-            scores: dRes.metrics,
-            vitals: dRes.vitals,
-            thumbnailDataUri: dRes.screenshotDataUri,
-          })
-        : Promise.resolve(null),
-    ]);
-
     const baseReportUrl = buildUnifiedPageSpeedReportUrl(url);
-    const mReportUrl = (mOk && mRes.reportUrl) || buildDevicePageSpeedReportUrl(url, 'mobile');
-    const dReportUrl = (dOk && dRes.reportUrl) || buildDevicePageSpeedReportUrl(url, 'desktop');
+    const mReportUrl = buildDevicePageSpeedReportUrl(url, 'mobile');
+    const dReportUrl = buildDevicePageSpeedReportUrl(url, 'desktop');
 
     return {
       id: `audit-${Date.now()}-${index}`,
@@ -197,6 +156,7 @@ async function auditUrlForSchedule(
       srNoDesktop: srDesktop,
       pageName,
       pageUrl: url,
+      analysisBaseUrl: baseReportUrl,
       reportUrl: baseReportUrl,
       status: mOk || dOk ? 'completed' : 'error',
       errorMessage: !mOk || !dOk ? mRes.error || dRes.error : undefined,
@@ -208,9 +168,8 @@ async function auditUrlForSchedule(
             bestPractices: mRes.metrics?.bestPractices ?? 0,
             seo: mRes.metrics?.seo ?? 0,
             totalBlockingTime: mRes.metrics?.totalBlockingTime ?? 0,
-            screenshotUrl: mCard?.imgbbUrl || fallbackScreenshot,
-            imgbbUrl: mCard?.imgbbUrl || fallbackScreenshot,
-            screenshotDataUri: mCard?.dataUri,
+            screenshotUrl: null,
+            imgbbUrl: null,
             reportUrl: mReportUrl,
             comment: 'Automated monthly audit',
             status: 'completed',
@@ -237,9 +196,8 @@ async function auditUrlForSchedule(
             bestPractices: dRes.metrics?.bestPractices ?? 0,
             seo: dRes.metrics?.seo ?? 0,
             totalBlockingTime: dRes.metrics?.totalBlockingTime ?? 0,
-            screenshotUrl: dCard?.imgbbUrl || fallbackScreenshot,
-            imgbbUrl: dCard?.imgbbUrl || fallbackScreenshot,
-            screenshotDataUri: dCard?.dataUri,
+            screenshotUrl: null,
+            imgbbUrl: null,
             reportUrl: dReportUrl,
             comment: 'Automated monthly audit',
             status: 'completed',
@@ -270,6 +228,7 @@ async function auditUrlForSchedule(
       srNoDesktop: srDesktop,
       pageName,
       pageUrl: url,
+      analysisBaseUrl: baseReportUrl,
       reportUrl: baseReportUrl,
       status: 'error',
       errorMessage: errorMsg,

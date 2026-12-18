@@ -1,8 +1,9 @@
-import { execFile } from 'child_process';
+import { execFile, spawnSync } from 'child_process';
 import path from 'path';
 import fs from 'fs';
 import { uploadBase64ToImgbb, deriveSlug, cleanBase64 } from './imgbb';
-import { buildUnifiedPageSpeedReportUrl, normalizeDeviceReportUrl } from './reportUrl';
+import { resolveAnalysisBaseUrl, normalizeDeviceReportUrl } from './reportUrl';
+import { getRemoteBrowserEndpoint, runRemotePlaywrightAudit } from './remotePlaywrightAuditor';
 
 interface PlaywrightPacerState {
   active: number;
@@ -20,7 +21,7 @@ async function withPlaywrightSlot<T>(fn: () => Promise<T>): Promise<T> {
   const state = globalForPlaywright.__pwPacer!;
   await new Promise<void>((resolve) => {
     const tryStart = () => {
-      if (state.active < 2) {
+      if (state.active < 1) {
         state.active++;
         resolve();
       } else {
@@ -32,7 +33,7 @@ async function withPlaywrightSlot<T>(fn: () => Promise<T>): Promise<T> {
 
   try {
     const now = Date.now();
-    const waitMs = Math.max(0, state.lastStartMs + 1500 - now);
+    const waitMs = Math.max(0, state.lastStartMs + 3500 - now);
     state.lastStartMs = now + waitMs;
     if (waitMs > 0) {
       await new Promise((r) => setTimeout(r, waitMs));
@@ -45,6 +46,42 @@ async function withPlaywrightSlot<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+let cachedPythonExecutable: string | null = null;
+
+/**
+ * Resolves a working Python executable that can run Playwright.
+ * On Windows, avoids the Microsoft Store `WindowsApps\python.exe` stub by preferring `py`.
+ */
+function resolvePythonExecutable(): string {
+  if (process.env.PYTHON_PATH && process.env.PYTHON_PATH.trim()) {
+    return process.env.PYTHON_PATH.trim();
+  }
+  if (cachedPythonExecutable) return cachedPythonExecutable;
+
+  const candidates =
+    process.platform === 'win32'
+      ? ['py', 'python', 'python3']
+      : ['python3', 'python'];
+
+  for (const cmd of candidates) {
+    try {
+      const probe = spawnSync(cmd, ['-c', 'import playwright; print("ok")'], {
+        timeout: 5000,
+        encoding: 'utf-8',
+      });
+      if (probe.status === 0 && (probe.stdout || '').includes('ok')) {
+        cachedPythonExecutable = cmd;
+        return cmd;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+
+  cachedPythonExecutable = process.platform === 'win32' ? 'py' : 'python3';
+  return cachedPythonExecutable;
+}
+
 export function isPlaywrightRateLimited(): boolean {
   return Date.now() < (globalForPlaywright.__pwPacer?.rateLimitedUntil ?? 0);
 }
@@ -53,6 +90,7 @@ export interface LiveAuditOutput {
   success: boolean;
   url: string;
   pageName: string;
+  analysisBaseUrl: string;
   reportUrl: string;
   error?: string;
   rateLimited?: boolean;
@@ -83,19 +121,13 @@ export interface LiveAuditOutput {
 }
 
 /**
- * Opens actual live pagespeed.web.dev in headless Chromium,
- * waits for scores and preview thumbnail to finish loading,
- * captures the real screenshot, and uploads it to ImgBB.
+ * Executes a single Playwright live audit attempt inside the sequential pacer slot.
  */
-export async function runPlaywrightLiveAudit(
+function executePlaywrightOnce(
   targetUrl: string,
-  strategy: 'mobile' | 'desktop' | 'both' = 'both',
+  strategy: 'mobile' | 'desktop' | 'both',
   options?: { deferScreenshotUpload?: boolean }
 ): Promise<LiveAuditOutput> {
-  if (isPlaywrightRateLimited()) {
-    throw new Error('pagespeed.web.dev temporarily rate-limited (429 cooldown)');
-  }
-
   return withPlaywrightSlot(
     () =>
       new Promise((resolve, reject) => {
@@ -103,12 +135,13 @@ export async function runPlaywrightLiveAudit(
         const uniqueId = `audit_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
         const tempOutputPath = path.join(process.cwd(), `.temp_${uniqueId}.json`);
 
+        const pythonBin = resolvePythonExecutable();
         execFile(
-          'python',
+          pythonBin,
           ['-u', scriptPath, targetUrl, tempOutputPath, strategy],
           {
-            timeout: 180000,
-            maxBuffer: 20 * 1024 * 1024,
+            timeout: 240000,
+            maxBuffer: 30 * 1024 * 1024,
           },
           async (error, _stdout, stderr) => {
             try {
@@ -123,14 +156,17 @@ export async function runPlaywrightLiveAudit(
                   // ignore
                 }
 
-                if (data.rateLimited && globalForPlaywright.__pwPacer) {
-                  globalForPlaywright.__pwPacer.rateLimitedUntil = Date.now() + 60_000;
-                }
-
                 if (data.success) {
                   const slug = deriveSlug(targetUrl);
                   const wantMobile = strategy === 'mobile' || strategy === 'both';
                   const wantDesktop = strategy === 'desktop' || strategy === 'both';
+
+                  if (wantMobile && !data.mobile?.screenshotData) {
+                    return reject(new Error('Missing real Mobile full-page screenshot from pagespeed.web.dev'));
+                  }
+                  if (wantDesktop && !data.desktop?.screenshotData) {
+                    return reject(new Error('Missing real Desktop full-page screenshot from pagespeed.web.dev'));
+                  }
 
                   const deferUpload = Boolean(options?.deferScreenshotUpload);
                   // Upload real pagespeed.web.dev screenshots to ImgBB unless deferred to background queue
@@ -169,22 +205,18 @@ export async function runPlaywrightLiveAudit(
                     ? `data:image/png;base64,${cleanBase64(data.desktop.screenshotData)}`
                     : undefined;
 
-                  const baseReportUrl = data.reportUrl || buildUnifiedPageSpeedReportUrl(targetUrl);
-                  const mReportUrl = normalizeDeviceReportUrl(
-                    data.mobile?.reportUrl || baseReportUrl,
-                    targetUrl,
-                    'mobile'
+                  const baseReportUrl = resolveAnalysisBaseUrl(
+                    [data.analysisBaseUrl, data.reportUrl, data.desktop?.reportUrl, data.mobile?.reportUrl],
+                    targetUrl
                   );
-                  const dReportUrl = normalizeDeviceReportUrl(
-                    data.desktop?.reportUrl || baseReportUrl,
-                    targetUrl,
-                    'desktop'
-                  );
+                  const mReportUrl = normalizeDeviceReportUrl(baseReportUrl, targetUrl, 'mobile');
+                  const dReportUrl = normalizeDeviceReportUrl(baseReportUrl, targetUrl, 'desktop');
 
                   return resolve({
                     success: true,
                     url: targetUrl,
                     pageName: data.pageName || 'Home page',
+                    analysisBaseUrl: baseReportUrl,
                     reportUrl: baseReportUrl,
                     mobile: {
                       performance: data.mobile?.performance ?? 0,
@@ -213,7 +245,10 @@ export async function runPlaywrightLiveAudit(
                   });
                 }
 
-                return reject(new Error(data.error || 'Playwright PageSpeed audit returned no data'));
+                const errMsg = data.error || 'Playwright PageSpeed audit returned no data';
+                const err = new Error(errMsg) as Error & { rateLimited?: boolean };
+                err.rateLimited = Boolean(data.rateLimited);
+                return reject(err);
               }
 
               if (error) {
@@ -231,4 +266,55 @@ export async function runPlaywrightLiveAudit(
         );
       })
   );
+}
+
+/**
+ * Opens actual live pagespeed.web.dev in headless Chromium,
+ * waits for scores and preview thumbnail to finish loading,
+ * captures the real full-page screenshot, and uploads it to ImgBB.
+ * Retries automatically on 429 rate limits or transient timeouts.
+ */
+export async function runPlaywrightLiveAudit(
+  targetUrl: string,
+  strategy: 'mobile' | 'desktop' | 'both' = 'both',
+  options?: { deferScreenshotUpload?: boolean }
+): Promise<LiveAuditOutput> {
+  const remoteWs = getRemoteBrowserEndpoint();
+  const MAX_RETRIES = 2;
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      if (remoteWs) {
+        return await withPlaywrightSlot(() =>
+          runRemotePlaywrightAudit(targetUrl, strategy, options)
+        );
+      }
+      if (process.env.VERCEL) {
+        throw new Error(
+          'Local Python Playwright is unavailable on Vercel without BROWSER_WS_ENDPOINT or BROWSERLESS_TOKEN'
+        );
+      }
+      return await executePlaywrightOnce(targetUrl, strategy, options);
+    } catch (err: unknown) {
+      lastError = err;
+      const msg = err instanceof Error ? err.message.toLowerCase() : '';
+      const isRateLimited =
+        Boolean((err as { rateLimited?: boolean })?.rateLimited) ||
+        msg.includes('429') ||
+        msg.includes('too many requests') ||
+        msg.includes('quota');
+
+      if (attempt < MAX_RETRIES) {
+        const delayMs = isRateLimited ? 15000 * (attempt + 1) : 5000 * (attempt + 1);
+        console.warn(
+          `[LiveAuditor] Attempt ${attempt + 1} failed for ${targetUrl} (${isRateLimited ? '429 rate limit' : 'transient'}). Retrying in ${delayMs}ms...`
+        );
+        await new Promise((r) => setTimeout(r, delayMs));
+        continue;
+      }
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error('Playwright PageSpeed audit failed');
 }

@@ -1,11 +1,21 @@
 import { PageAuditItem, ReportMetadata } from './types';
 import { getItemAbsoluteReportUrl } from './reportUrl';
+import { resolveDisplayPageName } from './pageName';
 
 function getScoreInlineStyle(score: number | null): string {
   if (score === null || score === undefined) return '';
   if (score >= 90) return 'background-color: #38761D; color: #FFFFFF; font-weight: bold; text-align: center;';
   if (score >= 50) return 'background-color: #FFFF00; color: #000000; font-weight: bold; text-align: center;';
   return 'background-color: #FF0000; color: #FFFFFF; font-weight: bold; text-align: center;';
+}
+
+function sanitizeScreenshotLink(rawUrl: string | null | undefined, isDone: boolean): string {
+  if (!isDone || !rawUrl) return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed === 'Upload failed') return trimmed;
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/i.test(trimmed)) return '';
+  if (!trimmed.startsWith('http')) return '';
+  return trimmed;
 }
 
 export async function copyForGoogleSheets(
@@ -51,8 +61,8 @@ export async function copyForGoogleSheets(
   items.forEach((item) => {
     const isMobileDone = (item.status === 'completed' || item.mobile.status === 'completed') && item.mobile.performance !== null;
     const isDesktopDone = (item.status === 'completed' || item.desktop.status === 'completed') && item.desktop.performance !== null;
-    const mImgbb = isMobileDone ? (item.mobile.imgbbUrl || item.mobile.screenshotUrl) : '';
-    const dImgbb = isDesktopDone ? (item.desktop.imgbbUrl || item.desktop.screenshotUrl) : '';
+    const mImgbb = sanitizeScreenshotLink(item.mobile.imgbbUrl || item.mobile.screenshotUrl, isMobileDone);
+    const dImgbb = sanitizeScreenshotLink(item.desktop.imgbbUrl || item.desktop.screenshotUrl, isDesktopDone);
     const mReport = isMobileDone ? getItemAbsoluteReportUrl(item, 'mobile') : '';
     const dReport = isDesktopDone ? getItemAbsoluteReportUrl(item, 'desktop') : '';
 
@@ -60,7 +70,7 @@ export async function copyForGoogleSheets(
     html += `
       <tr>
         <td style="${cellBorder} text-align: center;">${item.srNoMobile}</td>
-        <td rowspan="2" style="${cellBorder} vertical-align: middle;">${item.pageName}</td>
+        <td rowspan="2" style="${cellBorder} vertical-align: middle;">${resolveDisplayPageName(item.pageName, item.pageUrl)}</td>
         <td rowspan="2" style="${cellBorder} vertical-align: middle;"><a href="${item.pageUrl}">${item.pageUrl}</a></td>
         <td style="${cellBorder} text-align: center;">Mobile</td>
         <td style="${cellBorder} ${getScoreInlineStyle(item.mobile.performance)}">${item.mobile.performance ?? ''}</td>
@@ -68,7 +78,7 @@ export async function copyForGoogleSheets(
         <td style="${cellBorder} ${getScoreInlineStyle(item.mobile.bestPractices)}">${item.mobile.bestPractices ?? ''}</td>
         <td style="${cellBorder} ${getScoreInlineStyle(item.mobile.seo)}">${item.mobile.seo ?? ''}</td>
         <td style="${cellBorder} text-align: right;">${item.mobile.totalBlockingTime ?? ''}</td>
-        <td style="${cellBorder}">${mImgbb ? `<a href="${mImgbb}">${mImgbb}</a>` : ''}</td>
+        <td style="${cellBorder}">${mImgbb ? (mImgbb.startsWith('http') ? `<a href="${mImgbb}">${mImgbb}</a>` : mImgbb) : ''}</td>
         <td style="${cellBorder}">${mReport ? `<a href="${mReport}">${mReport}</a>` : ''}</td>
         <td style="${cellBorder}">${item.mobile.comment || ''}</td>
       </tr>
@@ -80,7 +90,7 @@ export async function copyForGoogleSheets(
         <td style="${cellBorder} ${getScoreInlineStyle(item.desktop.bestPractices)}">${item.desktop.bestPractices ?? ''}</td>
         <td style="${cellBorder} ${getScoreInlineStyle(item.desktop.seo)}">${item.desktop.seo ?? ''}</td>
         <td style="${cellBorder} text-align: right;">${item.desktop.totalBlockingTime ?? ''}</td>
-        <td style="${cellBorder}">${dImgbb ? `<a href="${dImgbb}">${dImgbb}</a>` : ''}</td>
+        <td style="${cellBorder}">${dImgbb ? (dImgbb.startsWith('http') ? `<a href="${dImgbb}">${dImgbb}</a>` : dImgbb) : ''}</td>
         <td style="${cellBorder}">${dReport ? `<a href="${dReport}">${dReport}</a>` : ''}</td>
         <td style="${cellBorder}">${item.desktop.comment || ''}</td>
       </tr>
@@ -116,15 +126,15 @@ export async function copyForGoogleSheets(
   items.forEach((item) => {
     const isMobileDone = (item.status === 'completed' || item.mobile.status === 'completed') && item.mobile.performance !== null;
     const isDesktopDone = (item.status === 'completed' || item.desktop.status === 'completed') && item.desktop.performance !== null;
-    const mImgbb = isMobileDone ? (item.mobile.imgbbUrl || item.mobile.screenshotUrl || '') : '';
-    const dImgbb = isDesktopDone ? (item.desktop.imgbbUrl || item.desktop.screenshotUrl || '') : '';
+    const mImgbb = sanitizeScreenshotLink(item.mobile.imgbbUrl || item.mobile.screenshotUrl, isMobileDone);
+    const dImgbb = sanitizeScreenshotLink(item.desktop.imgbbUrl || item.desktop.screenshotUrl, isDesktopDone);
     const mReport = isMobileDone ? getItemAbsoluteReportUrl(item, 'mobile') : '';
     const dReport = isDesktopDone ? getItemAbsoluteReportUrl(item, 'desktop') : '';
 
     tsvLines.push(
       [
         item.srNoMobile,
-        item.pageName,
+        resolveDisplayPageName(item.pageName, item.pageUrl),
         item.pageUrl,
         'Mobile',
         item.mobile.performance ?? '',

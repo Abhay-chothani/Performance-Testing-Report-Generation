@@ -1,7 +1,7 @@
 'use client';
 
-import React from 'react';
-import { X, ExternalLink, Download, Smartphone, Monitor } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, ExternalLink, Download, Smartphone, Monitor, ZoomIn, ZoomOut } from 'lucide-react';
 import { ScreenType } from '@/lib/types';
 
 interface ScreenshotModalProps {
@@ -23,10 +23,23 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
   screenshotUrl,
   screenshotDataUri,
 }) => {
-  if (!isOpen) return null;
+  const [isZoomed, setIsZoomed] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   const imgSrc = screenshotDataUri || screenshotUrl || '';
   const isMobile = screenType === 'Mobile';
+
+  useEffect(() => {
+    if (isOpen) {
+      setIsZoomed(false);
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = 0;
+        scrollContainerRef.current.scrollLeft = 0;
+      }
+    }
+  }, [isOpen, imgSrc]);
+
+  if (!isOpen) return null;
 
   return (
     <div
@@ -64,16 +77,36 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {imgSrc && (
-              <a
-                href={imgSrc}
-                download={`${pageName.replace(/[^a-zA-Z0-9]/g, '_')}_${screenType}.jpg`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="p-2 hover:bg-slate-800 rounded-lg text-slate-400 hover:text-slate-200 transition"
-                title="Open image"
-              >
-                <Download className="w-5 h-5" />
-              </a>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsZoomed((z) => !z)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 hover:bg-slate-800 rounded-lg text-xs font-medium text-slate-300 hover:text-white border border-slate-700/80 transition"
+                  title={isZoomed ? 'Fit Width (100%)' : 'Zoom (150%)'}
+                >
+                  {isZoomed ? (
+                    <>
+                      <ZoomOut className="w-3.5 h-3.5" />
+                      <span>Fit Width</span>
+                    </>
+                  ) : (
+                    <>
+                      <ZoomIn className="w-3.5 h-3.5" />
+                      <span>Zoom 150%</span>
+                    </>
+                  )}
+                </button>
+                <a
+                  href={imgSrc}
+                  download={`${pageName.replace(/[^a-zA-Z0-9]/g, '_')}_${screenType}.png`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-2 hover:bg-slate-800 rounded-lg text-slate-400 hover:text-slate-200 transition"
+                  title="Download or open image"
+                >
+                  <Download className="w-5 h-5" />
+                </a>
+              </>
             )}
             <button
               onClick={onClose}
@@ -86,14 +119,23 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
         </div>
 
         {/* Screenshot Content */}
-        <div className="flex-1 min-h-0 overflow-auto overscroll-contain py-3 sm:py-4 flex items-center justify-center bg-slate-950/60 rounded-xl my-3 sm:my-4 p-2 sm:p-4 border border-slate-800/80">
+        <div
+          ref={scrollContainerRef}
+          className={`flex-1 min-h-0 max-h-[75vh] overscroll-contain bg-slate-950/80 rounded-xl my-3 border border-slate-800/80 ${
+            isZoomed ? 'overflow-auto' : 'overflow-y-auto overflow-x-hidden'
+          }`}
+        >
           {imgSrc ? (
-            <div className="w-full max-w-4xl mx-auto flex items-center justify-center">
+            <div className={isZoomed ? 'w-[150%] min-w-[150%]' : 'w-full'}>
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={imgSrc}
                 alt={`${pageName} ${screenType} Screenshot`}
-                className="w-full h-auto max-h-[75vh] object-contain rounded-lg shadow-2xl border border-slate-700 bg-white"
+                onClick={() => setIsZoomed((z) => !z)}
+                title={isZoomed ? 'Click to fit width (100%)' : 'Click to zoom (150%)'}
+                className={`w-full h-auto block select-none ${
+                  isZoomed ? 'cursor-zoom-out' : 'cursor-zoom-in'
+                }`}
                 onError={(e) => {
                   // Fallback if image fails to load
                   (e.currentTarget as HTMLImageElement).src = `https://image.thum.io/get/width/1200/crop/800/${pageUrl}`;
@@ -114,9 +156,21 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 text-xs text-slate-400 pt-2 border-t border-slate-800 shrink-0">
           <span>Captured via Google Lighthouse Engine</span>
           {screenshotUrl && (
-            <span className="font-mono text-[11px] truncate max-w-full sm:max-w-sm text-slate-500">
-              Link: {screenshotUrl}
-            </span>
+            screenshotUrl.startsWith('http') ? (
+              <a
+                href={screenshotUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-mono text-[11px] truncate max-w-full sm:max-w-sm text-blue-400 hover:text-blue-300 hover:underline inline-flex items-center gap-1"
+              >
+                <span className="truncate">{screenshotUrl}</span>
+                <ExternalLink className="w-3 h-3 shrink-0" />
+              </a>
+            ) : (
+              <span className="font-mono text-[11px] truncate max-w-full sm:max-w-sm text-slate-500">
+                Link: {screenshotUrl}
+              </span>
+            )
           )}
         </div>
       </div>

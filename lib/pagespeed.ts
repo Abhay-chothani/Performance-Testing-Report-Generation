@@ -66,45 +66,9 @@ export function findKnownAudit(url: string) {
   return DEMO_ITEMS.find((item) => normalizeUrl(item.pageUrl) === norm);
 }
 
-export function derivePageName(urlStr: string, htmlTitle?: string | null): string {
-  try {
-    if (htmlTitle && htmlTitle.trim()) {
-      let cleaned = htmlTitle.trim();
-      const parts = cleaned.split(/[|\-–—]/);
-      if (parts.length > 1 && parts[0].trim().length > 2) {
-        cleaned = parts[0].trim();
-      }
-      if (cleaned.length < 50 && !cleaned.toLowerCase().includes('404')) {
-        return cleaned;
-      }
-    }
+import { derivePageName } from './pageName';
 
-    const parsed = new URL(urlStr);
-    const pathname = parsed.pathname.replace(/\/+$/, '');
-
-    if (!pathname || pathname === '') {
-      return 'Home page';
-    }
-
-    const segments = pathname.split('/').filter(Boolean);
-    if (segments.length === 0) {
-      return 'Home page';
-    }
-
-    const rawName = segments[segments.length - 1];
-
-    const formatted = rawName
-      .replace(/[-_]+/g, ' ')
-      .replace(/\.html?$/i, '')
-      .split(' ')
-      .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-      .join(' ');
-
-    return formatted || 'Home page';
-  } catch {
-    return 'Web Page';
-  }
-}
+export { derivePageName };
 
 export async function fetchHtmlTitle(url: string): Promise<string | null> {
   const controller = new AbortController();

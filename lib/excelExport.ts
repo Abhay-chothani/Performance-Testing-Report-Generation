@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { PageAuditItem, ReportMetadata } from './types';
 import { getItemAbsoluteReportUrl } from './reportUrl';
+import { resolveDisplayPageName } from './pageName';
 
 export const HEADER_BG_COLOR = 'FFB7E1CD'; // Light mint/teal
 export const GREEN_BG_COLOR = 'FF38761D';  // Google Lighthouse 90-100 green
@@ -58,11 +59,11 @@ export async function generateExcelWorkbook(
     { key: 'pageName', width: 30 },
     { key: 'pageUrl', width: 38 },
     { key: 'screenType', width: 14 },
-    { key: 'performance', width: 14 },
-    { key: 'accessibility', width: 14 },
-    { key: 'bestPractices', width: 14 },
-    { key: 'seo', width: 14 },
-    { key: 'tbt', width: 16 },
+    { key: 'performance', width: 15 },
+    { key: 'accessibility', width: 15 },
+    { key: 'bestPractices', width: 15 },
+    { key: 'seo', width: 15 },
+    { key: 'tbt', width: 15 },
     { key: 'links', width: 36 },
     { key: 'detailDesc', width: 95 },
     { key: 'comment', width: 22 },
@@ -132,7 +133,7 @@ export async function generateExcelWorkbook(
 
   const headerRow = worksheet.getRow(7);
   headerRow.values = headers;
-  headerRow.height = 24;
+  headerRow.height = 28;
 
   for (let c = 1; c <= 12; c++) {
     const cell = headerRow.getCell(c);
@@ -142,7 +143,11 @@ export async function generateExcelWorkbook(
       pattern: 'solid',
       fgColor: { argb: HEADER_BG_COLOR },
     };
-    cell.alignment = { vertical: 'middle', horizontal: c >= 5 && c <= 8 ? 'center' : 'left' };
+    cell.alignment = {
+      vertical: 'middle',
+      horizontal: c >= 5 && c <= 9 ? 'center' : 'left',
+      wrapText: c >= 5 && c <= 9,
+    };
     cell.border = thinBorder;
   }
 
@@ -162,7 +167,7 @@ export async function generateExcelWorkbook(
     mRow.getCell(1).border = thinBorder;
 
     // Page Name (merged later)
-    mRow.getCell(2).value = item.pageName;
+    mRow.getCell(2).value = resolveDisplayPageName(item.pageName, item.pageUrl);
     mRow.getCell(2).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
     mRow.getCell(2).border = thinBorder;
 

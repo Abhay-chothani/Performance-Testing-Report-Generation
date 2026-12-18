@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { runPlaywrightLiveAudit } from '@/lib/liveAuditor';
 import { runPageSpeedAudit, derivePageName, findKnownAudit } from '@/lib/pagespeed';
-import { createAndUploadPageSpeedCard } from '@/lib/pagespeedCardGenerator';
 import {
   buildUnifiedPageSpeedReportUrl,
   buildDevicePageSpeedReportUrl,
   normalizeDeviceReportUrl,
+  resolveAnalysisBaseUrl,
   buildSlugCandidateUrls,
   decodeUrlSlug,
   encodeUrlSlug,
@@ -122,37 +122,7 @@ async function executeSingleDeviceAnalysis(
 ): Promise<SingleRunResult> {
   const psiRes = await runPageSpeedAudit(targetUrl, formFactor, apiKey);
 
-  if (!psiRes.error) {
-    const cardRes = await createAndUploadPageSpeedCard({
-      url: targetUrl,
-      strategy: formFactor,
-      pageName: psiRes.pageName || derivePageName(targetUrl),
-      scores: psiRes.metrics,
-      vitals: psiRes.vitals,
-      thumbnailDataUri: psiRes.screenshotDataUri,
-    });
-
-    return {
-      ok: true,
-      url: targetUrl,
-      pageName: psiRes.pageName || derivePageName(targetUrl),
-      analyzedAt: new Date().toISOString(),
-      data: {
-        performance: psiRes.metrics.performance,
-        accessibility: psiRes.metrics.accessibility,
-        bestPractices: psiRes.metrics.bestPractices,
-        seo: psiRes.metrics.seo,
-        totalBlockingTime: psiRes.metrics.totalBlockingTime,
-        vitals: psiRes.vitals,
-        imgbbUrl: cardRes.imgbbUrl,
-        directImageUrl: cardRes.directImageUrl || null,
-        screenshotDataUri: cardRes.directImageUrl ? null : cardRes.dataUri,
-        diagnostics: psiRes.diagnostics,
-      },
-    };
-  }
-
-  // Local fallback: Headless Playwright on pagespeed.web.dev (ignored on Vercel serverless)
+  // Local primary: Headless Playwright on pagespeed.web.dev for real full-page report screenshots
   try {
     const liveRes = await runPlaywrightLiveAudit(targetUrl, formFactor);
     if (liveRes.success) {
@@ -168,15 +138,37 @@ async function executeSingleDeviceAnalysis(
           bestPractices: side.bestPractices,
           seo: side.seo,
           totalBlockingTime: side.totalBlockingTime,
-          vitals: { tbt: `${side.totalBlockingTime} ms` },
+          vitals: psiRes.vitals || { tbt: `${side.totalBlockingTime} ms` },
           imgbbUrl: side.imgbbUrl,
           directImageUrl: side.directImageUrl || null,
           screenshotDataUri: side.directImageUrl ? null : side.screenshotData || null,
+          diagnostics: psiRes.diagnostics,
         },
       };
     }
   } catch {
-    // Playwright unavailable in serverless environment
+    // Playwright unavailable or failed after retries
+  }
+
+  if (!psiRes.error) {
+    return {
+      ok: true,
+      url: targetUrl,
+      pageName: psiRes.pageName || derivePageName(targetUrl),
+      analyzedAt: new Date().toISOString(),
+      data: {
+        performance: psiRes.metrics.performance,
+        accessibility: psiRes.metrics.accessibility,
+        bestPractices: psiRes.metrics.bestPractices,
+        seo: psiRes.metrics.seo,
+        totalBlockingTime: psiRes.metrics.totalBlockingTime,
+        vitals: psiRes.vitals,
+        imgbbUrl: null,
+        directImageUrl: null,
+        screenshotDataUri: null,
+        diagnostics: psiRes.diagnostics,
+      },
+    };
   }
 
   return {
@@ -294,33 +286,15 @@ export async function POST(req: NextRequest) {
     if (useCachedReference) {
       const known = findKnownAudit(parsedUrl);
       if (known) {
-        const mCardRes = wantMobile
-          ? await createAndUploadPageSpeedCard({
-              url: known.pageUrl,
-              strategy: 'mobile',
-              pageName: known.pageName,
-              scores: known.mobile,
-              thumbnailDataUri: known.mobile.screenshotDataUri,
-              skipUpload: Boolean(deferScreenshotUpload),
-            })
-          : null;
-        const dCardRes = wantDesktop
-          ? await createAndUploadPageSpeedCard({
-              url: known.pageUrl,
-              strategy: 'desktop',
-              pageName: known.pageName,
-              scores: known.desktop,
-              thumbnailDataUri: known.desktop.screenshotDataUri,
-              skipUpload: Boolean(deferScreenshotUpload),
-            })
-          : null;
-
         const reportId = generateReportId();
         const slug = encodeUrlSlug(known.pageUrl);
         const analyzedAt = new Date().toISOString();
-        const baseReportUrl = buildUnifiedPageSpeedReportUrl(known.pageUrl);
-        const mReportUrl = normalizeDeviceReportUrl(known.mobile.reportUrl, known.pageUrl, 'mobile');
-        const dReportUrl = normalizeDeviceReportUrl(known.desktop.reportUrl, known.pageUrl, 'desktop');
+        const baseReportUrl = resolveAnalysisBaseUrl(
+          [known.reportUrl, known.mobile.reportUrl, known.desktop.reportUrl],
+          known.pageUrl
+        );
+        const mReportUrl = normalizeDeviceReportUrl(baseReportUrl, known.pageUrl, 'mobile');
+        const dReportUrl = normalizeDeviceReportUrl(baseReportUrl, known.pageUrl, 'desktop');
 
         const result: Record<string, unknown> = {
           url: known.pageUrl,
@@ -328,10 +302,11 @@ export async function POST(req: NextRequest) {
           reportId,
           slug,
           analyzedAt,
+          analysisBaseUrl: baseReportUrl,
           reportUrl: baseReportUrl,
         };
 
-        if (wantMobile && mCardRes) {
+        if (wantMobile) {
           result.mobile = {
             url: known.pageUrl,
             strategy: 'mobile',
@@ -343,15 +318,15 @@ export async function POST(req: NextRequest) {
               seo: known.mobile.seo,
               totalBlockingTime: known.mobile.totalBlockingTime,
             },
-            screenshotUrl: mCardRes.imgbbUrl,
-            imgbbUrl: mCardRes.imgbbUrl,
-            directImageUrl: mCardRes.directImageUrl,
-            screenshotDataUri: mCardRes.dataUri,
+            screenshotUrl: known.mobile.screenshotUrl,
+            imgbbUrl: known.mobile.imgbbUrl || known.mobile.screenshotUrl,
+            directImageUrl: known.mobile.directImageUrl || null,
+            screenshotDataUri: known.mobile.screenshotDataUri || null,
             reportUrl: mReportUrl,
           };
         }
 
-        if (wantDesktop && dCardRes) {
+        if (wantDesktop) {
           result.desktop = {
             url: known.pageUrl,
             strategy: 'desktop',
@@ -363,10 +338,10 @@ export async function POST(req: NextRequest) {
               seo: known.desktop.seo,
               totalBlockingTime: known.desktop.totalBlockingTime,
             },
-            screenshotUrl: dCardRes.imgbbUrl,
-            imgbbUrl: dCardRes.imgbbUrl,
-            directImageUrl: dCardRes.directImageUrl,
-            screenshotDataUri: dCardRes.dataUri,
+            screenshotUrl: known.desktop.screenshotUrl,
+            imgbbUrl: known.desktop.imgbbUrl || known.desktop.screenshotUrl,
+            directImageUrl: known.desktop.directImageUrl || null,
+            screenshotDataUri: known.desktop.screenshotDataUri || null,
             reportUrl: dReportUrl,
           };
         }
@@ -385,9 +360,12 @@ export async function POST(req: NextRequest) {
         const reportId = generateReportId();
         const slug = encodeUrlSlug(parsedUrl);
         const analyzedAt = new Date().toISOString();
-        const baseReportUrl = liveResult.reportUrl || buildUnifiedPageSpeedReportUrl(parsedUrl);
-        const mReportUrl = normalizeDeviceReportUrl(liveResult.mobile.reportUrl, parsedUrl, 'mobile');
-        const dReportUrl = normalizeDeviceReportUrl(liveResult.desktop.reportUrl, parsedUrl, 'desktop');
+        const baseReportUrl = resolveAnalysisBaseUrl(
+          [liveResult.analysisBaseUrl, liveResult.reportUrl, liveResult.desktop.reportUrl, liveResult.mobile.reportUrl],
+          parsedUrl
+        );
+        const mReportUrl = normalizeDeviceReportUrl(baseReportUrl, parsedUrl, 'mobile');
+        const dReportUrl = normalizeDeviceReportUrl(baseReportUrl, parsedUrl, 'desktop');
 
         const result: Record<string, unknown> = {
           url: parsedUrl,
@@ -395,6 +373,7 @@ export async function POST(req: NextRequest) {
           reportId,
           slug,
           analyzedAt,
+          analysisBaseUrl: baseReportUrl,
           reportUrl: baseReportUrl,
         };
 
@@ -453,6 +432,7 @@ export async function POST(req: NextRequest) {
       const baseReportUrl = buildUnifiedPageSpeedReportUrl(parsedUrl);
       const result: Record<string, unknown> = {
         url: parsedUrl,
+        analysisBaseUrl: baseReportUrl,
         reportUrl: baseReportUrl,
       };
       let hasData = false;
@@ -460,20 +440,11 @@ export async function POST(req: NextRequest) {
       const auditDevice = async (deviceStrategy: 'mobile' | 'desktop') => {
         const res = await runPageSpeedAudit(parsedUrl, deviceStrategy, effectiveApiKey);
         if (!res.error) {
-          const cardRes = await createAndUploadPageSpeedCard({
-            url: parsedUrl,
-            strategy: deviceStrategy,
-            pageName: res.pageName,
-            scores: res.metrics,
-            vitals: res.vitals,
-            thumbnailDataUri: res.screenshotDataUri,
-            skipUpload: Boolean(deferScreenshotUpload),
-          });
-
-          res.screenshotUrl = cardRes.imgbbUrl;
-          res.imgbbUrl = cardRes.imgbbUrl;
-          res.directImageUrl = cardRes.directImageUrl;
-          res.screenshotDataUri = cardRes.dataUri;
+          // Never generate synthetic summary cards; only real pagespeed.web.dev screenshots are allowed in LINKS
+          res.screenshotUrl = '';
+          res.imgbbUrl = '';
+          res.directImageUrl = undefined;
+          res.screenshotDataUri = undefined;
         }
         return res;
       };
@@ -492,15 +463,16 @@ export async function POST(req: NextRequest) {
         const slug = encodeUrlSlug(parsedUrl);
         const analyzedAt = new Date().toISOString();
 
-        if (mOk && !mRes.reportUrl) {
+        if (mOk) {
           mRes.reportUrl = buildDevicePageSpeedReportUrl(parsedUrl, 'mobile');
         }
-        if (dOk && !dRes.reportUrl) {
+        if (dOk) {
           dRes.reportUrl = buildDevicePageSpeedReportUrl(parsedUrl, 'desktop');
         }
         result.reportId = reportId;
         result.slug = slug;
         result.analyzedAt = analyzedAt;
+        result.analysisBaseUrl = baseReportUrl;
         result.reportUrl = baseReportUrl;
       }
 

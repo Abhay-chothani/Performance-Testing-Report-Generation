@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { deriveSlug, uploadBase64ToImgbb } from '@/lib/imgbb';
-import { saveScreenshotFile } from '@/lib/screenshotStore';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 90;
@@ -29,7 +28,7 @@ export async function POST(req: NextRequest) {
     const imageName = `${slug}-${strategy}-${Date.now()}`;
 
     const imgbbRes = await uploadBase64ToImgbb(dataUri, imageName);
-    if (imgbbRes.success && imgbbRes.url && imgbbRes.url !== 'Upload failed') {
+    if (imgbbRes.success && imgbbRes.url && imgbbRes.url !== 'Upload failed' && imgbbRes.url.startsWith('http')) {
       return NextResponse.json({
         success: true,
         imgbbUrl: imgbbRes.urlViewer || imgbbRes.url,
@@ -37,14 +36,15 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // Fallback to local persisted screenshot if ImgBB upload fails
-    const localSaved = saveScreenshotFile(dataUri, `${slug}-${strategy}`);
-    return NextResponse.json({
-      success: true,
-      imgbbUrl: localSaved.localUrl,
-      directImageUrl: localSaved.localUrl,
-      fallback: true,
-    });
+    return NextResponse.json(
+      {
+        success: false,
+        imgbbUrl: 'Upload failed',
+        directImageUrl: null,
+        error: imgbbRes.error || 'ImgBB upload failed',
+      },
+      { status: 502 }
+    );
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Screenshot upload failed';
     return NextResponse.json({ success: false, error: message }, { status: 500 });

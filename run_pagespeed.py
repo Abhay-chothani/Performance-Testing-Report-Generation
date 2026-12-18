@@ -73,7 +73,7 @@ async def audit(target_url: str, strategy: str = "both"):
         browser = await p.chromium.launch(**launch_kwargs)
         context = await browser.new_context(
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36",
-            viewport={"width": 1280, "height": 1060}
+            viewport={"width": 1440, "height": 900}
         )
         page = await context.new_page()
 
@@ -101,7 +101,7 @@ async def audit(target_url: str, strategy: str = "both"):
             # Helper to wait for gauges and preview thumbnail (fails fast on 429 or error banner)
             async def wait_for_scores_and_thumbnail(tab_selector=None):
                 ready = False
-                for _ in range(45):
+                for _ in range(60):
                     if rate_limited["hit"]:
                         result["rateLimited"] = True
                         raise Exception("pagespeed.web.dev returned 429 rate limit")
@@ -151,7 +151,18 @@ async def audit(target_url: str, strategy: str = "both"):
                 return ready
 
             async def prepare_clean_report_view():
-                # Dismiss Google cookie notice if present so it doesn't cover Speed Index
+                # Wait for network and fonts to finish settling
+                try:
+                    await page.wait_for_load_state("networkidle", timeout=10000)
+                except Exception:
+                    pass
+
+                try:
+                    await page.evaluate("() => document.fonts ? document.fonts.ready : Promise.resolve()")
+                except Exception:
+                    pass
+
+                # Dismiss Google cookie notice if present so it doesn't cover content
                 try:
                     cookie_btn = await page.query_selector(
                         "a:has-text('Ok, Got it.'), button:has-text('Ok, Got it.'), [aria-label*='cookie' i] button"
@@ -162,20 +173,23 @@ async def audit(target_url: str, strategy: str = "both"):
                 except Exception:
                     pass
 
-                # Scroll visible Lighthouse report summary cleanly below the sticky PageSpeed header
-                await page.evaluate('''() => {
-                    const candidates = Array.from(
-                        document.querySelectorAll(".lh-scores-header, .lh-categories, .lh-container, div[role='tabpanel'], main")
-                    );
-                    const visibleTarget = candidates.find(el => {
-                        const r = el.getBoundingClientRect();
-                        return r.width > 0 && r.height > 0 && window.getComputedStyle(el).display !== 'none';
-                    });
-                    if (visibleTarget) {
-                        const headerOffset = 115;
-                        const top = visibleTarget.getBoundingClientRect().top + window.scrollY - headerOffset;
-                        window.scrollTo({ top: Math.max(0, top), behavior: "instant" });
+                # Scroll through the report to trigger lazy-loaded sections/images, then return to top
+                await page.evaluate('''async () => {
+                    const step = 700;
+                    const maxScroll = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+                    for (let y = 0; y <= maxScroll; y += step) {
+                        window.scrollTo(0, y);
+                        await new Promise(r => setTimeout(r, 120));
                     }
+                    window.scrollTo({ top: 0, behavior: "instant" });
+
+                    // Prevent fixed headers/overlays from overlapping content during full-page stitching
+                    document.querySelectorAll('header, [role="banner"]').forEach(el => {
+                        const style = window.getComputedStyle(el);
+                        if (style.position === 'fixed') {
+                            el.style.position = 'relative';
+                        }
+                    });
                 }''')
                 await asyncio.sleep(0.8)
 
@@ -190,6 +204,8 @@ async def audit(target_url: str, strategy: str = "both"):
                 await prepare_clean_report_view()
 
                 analyzed_mobile_url = page.url
+                if "pagespeed.web.dev/analysis" not in analyzed_mobile_url:
+                    raise Exception(f"Mobile audit did not land on real PageSpeed report URL: {analyzed_mobile_url}")
 
                 m_scores = await page.evaluate('''() => {
                     const gauges = Array.from(document.querySelectorAll(".lh-gauge__percentage"));
@@ -226,8 +242,10 @@ async def audit(target_url: str, strategy: str = "both"):
                 except:
                     pass
 
-                # Capture real pagespeed.web.dev mobile screenshot (PNG)
-                m_bytes = await page.screenshot(type="png", full_page=False)
+                # Capture real pagespeed.web.dev full-page mobile screenshot (PNG)
+                m_bytes = await page.screenshot(type="png", full_page=True)
+                if not m_bytes or len(m_bytes) < 10000:
+                    raise Exception("Mobile full-page screenshot was empty or unexpectedly small")
                 m_b64 = base64.b64encode(m_bytes).decode('utf-8')
 
                 result["mobile"] = {
@@ -266,6 +284,8 @@ async def audit(target_url: str, strategy: str = "both"):
                 await prepare_clean_report_view()
 
                 analyzed_desktop_url = page.url
+                if "pagespeed.web.dev/analysis" not in analyzed_desktop_url:
+                    raise Exception(f"Desktop audit did not land on real PageSpeed report URL: {analyzed_desktop_url}")
 
                 d_scores = await page.evaluate('''() => {
                     const gauges = Array.from(document.querySelectorAll(".lh-gauge__percentage"));
@@ -302,8 +322,10 @@ async def audit(target_url: str, strategy: str = "both"):
                 except:
                     pass
 
-                # Capture real pagespeed.web.dev desktop screenshot (PNG)
-                d_bytes = await page.screenshot(type="png", full_page=False)
+                # Capture real pagespeed.web.dev full-page desktop screenshot (PNG)
+                d_bytes = await page.screenshot(type="png", full_page=True)
+                if not d_bytes or len(d_bytes) < 10000:
+                    raise Exception("Desktop full-page screenshot was empty or unexpectedly small")
                 d_b64 = base64.b64encode(d_bytes).decode('utf-8')
 
                 result["desktop"] = {
@@ -316,13 +338,15 @@ async def audit(target_url: str, strategy: str = "both"):
                     "screenshotData": d_b64
                 }
 
-            # Derive page name from URL
+            # Derive page name from URL (last path segment in Title Case, or "Home page")
             cleaned_name = "Home page"
             try:
-                parsed_path = target_url.split("//", 1)[-1].split("/", 1)[-1].rstrip('/')
+                parsed_path = target_url.split("//", 1)[-1].split("/", 1)[-1].strip("/")
                 if parsed_path:
-                    cleaned_name = parsed_path.replace("-", " ").replace("_", " ").title()
-            except:
+                    last_seg = parsed_path.split("/")[-1]
+                    last_seg = re.sub(r"\.html?$", "", last_seg, flags=re.IGNORECASE)
+                    cleaned_name = re.sub(r"[-_]+", " ", last_seg).strip().title() or "Home page"
+            except Exception:
                 pass
 
             base_report_url = strip_form_factor(
@@ -330,15 +354,12 @@ async def audit(target_url: str, strategy: str = "both"):
                 or result.get("mobile", {}).get("reportUrl")
                 or f"https://pagespeed.web.dev/analysis?url={encoded}"
             )
+            result["analysisBaseUrl"] = base_report_url
             result["reportUrl"] = base_report_url
             if "mobile" in result:
-                result["mobile"]["reportUrl"] = with_form_factor(
-                    result["mobile"].get("reportUrl") or base_report_url, "mobile"
-                )
+                result["mobile"]["reportUrl"] = with_form_factor(base_report_url, "mobile")
             if "desktop" in result:
-                result["desktop"]["reportUrl"] = with_form_factor(
-                    result["desktop"].get("reportUrl") or base_report_url, "desktop"
-                )
+                result["desktop"]["reportUrl"] = with_form_factor(base_report_url, "desktop")
 
             result["success"] = True
             result["pageName"] = cleaned_name
@@ -368,6 +389,7 @@ if __name__ == "__main__":
         "success": res.get("success", False),
         "url": res.get("url"),
         "pageName": res.get("pageName"),
+        "analysisBaseUrl": res.get("analysisBaseUrl"),
         "error": res.get("error"),
         "mobile": {k: v for k, v in res.get("mobile", {}).items() if k != "screenshotData"},
         "desktop": {k: v for k, v in res.get("desktop", {}).items() if k != "screenshotData"}

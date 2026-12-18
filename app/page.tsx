@@ -180,7 +180,8 @@ export default function HomePage() {
     screenType: ScreenType,
     devRes: DeviceAuditResult,
     runId?: number,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    onBackgroundTask?: (p: Promise<void>) => void
   ) => {
     if (signal?.aborted || (typeof runId === 'number' && runId !== auditRunIdRef.current)) {
       return;
@@ -216,7 +217,7 @@ export default function HomePage() {
     const hasUploadedLink =
       devRes.metrics.imgbbUrl && devRes.metrics.imgbbUrl.startsWith('http');
     if (devRes.success && screenshotDataUri && !hasUploadedLink && !signal?.aborted) {
-      void enqueueBackgroundScreenshotUpload(targetUrl, screenType, screenshotDataUri, signal).then(
+      const uploadTask = enqueueBackgroundScreenshotUpload(targetUrl, screenType, screenshotDataUri, signal).then(
         ({ imgbbUrl, directImageUrl, cancelled }) => {
           if (cancelled || signal?.aborted || (typeof runId === 'number' && runId !== auditRunIdRef.current)) {
             return;
@@ -241,6 +242,7 @@ export default function HomePage() {
           }
         }
       );
+      onBackgroundTask?.(uploadTask);
     }
   };
 
@@ -301,6 +303,32 @@ export default function HomePage() {
     setItems(initialItems);
 
     const total = urls.length;
+    const backgroundTasks: Promise<void>[] = [];
+    let totalBgTasks = 0;
+    let remainingBgTasks = 0;
+    let inBackgroundPhase = false;
+
+    const trackBackgroundTask = (p: Promise<void>) => {
+      totalBgTasks += 1;
+      remainingBgTasks += 1;
+      const wrapped = p.finally(() => {
+        remainingBgTasks = Math.max(0, remainingBgTasks - 1);
+        if (inBackgroundPhase && !controller.signal.aborted && runId === auditRunIdRef.current && remainingBgTasks > 0) {
+          const doneBg = totalBgTasks - remainingBgTasks;
+          const pct = Math.min(99, 95 + Math.round((doneBg / totalBgTasks) * 4));
+          setProgress((prev) => ({
+            ...prev,
+            activeCount: 1,
+            activeUrls: [],
+            currentUrl: `Finishing screenshot captures & uploads (${remainingBgTasks} remaining)...`,
+            percentage: pct,
+            status: 'running',
+          }));
+        }
+      });
+      backgroundTasks.push(wrapped);
+    };
+
     setProgress({
       total,
       completed: 0,
@@ -360,7 +388,15 @@ export default function HomePage() {
           concurrency: cappedConcurrency,
           isCancelled: () => cancelRequestedRef.current || controller.signal.aborted || runId !== auditRunIdRef.current,
           onDeviceComplete: (screenType, devRes) => {
-            applyDeviceAuditUpdate(itemId, currentUrl, screenType, devRes, runId, controller.signal);
+            applyDeviceAuditUpdate(
+              itemId,
+              currentUrl,
+              screenType,
+              devRes,
+              runId,
+              controller.signal,
+              trackBackgroundTask
+            );
           },
         });
 
@@ -423,7 +459,7 @@ export default function HomePage() {
             )
           );
 
-          void enqueueMissingScreenshotCapture(currentUrl, controller.signal).then((rec) => {
+          const captureTask = enqueueMissingScreenshotCapture(currentUrl, controller.signal).then((rec) => {
             if (rec.cancelled || controller.signal.aborted || runId !== auditRunIdRef.current) return;
             setItems((prev) =>
               prev.map((item) => {
@@ -462,32 +498,55 @@ export default function HomePage() {
               pendingHistorySyncRef.current = true;
             }
           });
+          trackBackgroundTask(captureTask);
         }
 
         return initialItems[idx];
       },
       onItemComplete: (_url, _idx, _result, completedCount, totalCount, activeCount, activeUrls) => {
         if (controller.signal.aborted || runId !== auditRunIdRef.current) return;
+        const pct = Math.min(95, Math.round((completedCount / totalCount) * 95));
         setProgress((prev) => ({
           ...prev,
           completed: completedCount,
           activeCount,
           activeUrls,
-          percentage: Math.round((completedCount / totalCount) * 100),
-          status: completedCount >= totalCount ? 'completed' : 'running',
+          percentage: pct,
+          status: 'running',
         }));
       },
       onItemError: (_url, _idx, _err, completedCount, totalCount, activeCount, activeUrls) => {
         if (controller.signal.aborted || runId !== auditRunIdRef.current) return;
+        const pct = Math.min(95, Math.round((completedCount / totalCount) * 95));
         setProgress((prev) => ({
           ...prev,
           completed: completedCount,
           activeCount,
           activeUrls,
-          percentage: Math.round((completedCount / totalCount) * 100),
+          percentage: pct,
+          status: 'running',
         }));
       },
     });
+
+    if (controller.signal.aborted || runId !== auditRunIdRef.current) {
+      return;
+    }
+
+    // Wait for all pending screenshot captures & ImgBB/Freeimage uploads before marking 100% completed
+    if (remainingBgTasks > 0) {
+      inBackgroundPhase = true;
+      setProgress((prev) => ({
+        ...prev,
+        completed: total,
+        activeCount: 1,
+        activeUrls: [],
+        currentUrl: `Finishing screenshot captures & uploads (${remainingBgTasks} remaining)...`,
+        percentage: 95,
+        status: 'running',
+      }));
+      await Promise.allSettled(backgroundTasks);
+    }
 
     if (controller.signal.aborted || runId !== auditRunIdRef.current) {
       return;

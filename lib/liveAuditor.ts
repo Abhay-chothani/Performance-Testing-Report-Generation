@@ -17,26 +17,54 @@ if (!globalForPlaywright.__pwPacer) {
   globalForPlaywright.__pwPacer = { active: 0, lastStartMs: 0, queue: [], rateLimitedUntil: 0 };
 }
 
-async function withPlaywrightSlot<T>(fn: () => Promise<T>): Promise<T> {
+async function withPlaywrightSlot<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) {
+    throw new Error('Audit cancelled');
+  }
+
   const state = globalForPlaywright.__pwPacer!;
-  await new Promise<void>((resolve) => {
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      const idx = state.queue.indexOf(tryStart);
+      if (idx >= 0) state.queue.splice(idx, 1);
+      reject(new Error('Audit cancelled'));
+    };
     const tryStart = () => {
+      if (signal?.aborted) {
+        reject(new Error('Audit cancelled'));
+        return;
+      }
       if (state.active < 1) {
+        signal?.removeEventListener('abort', onAbort);
         state.active++;
         resolve();
       } else {
         state.queue.push(tryStart);
       }
     };
+    signal?.addEventListener('abort', onAbort, { once: true });
     tryStart();
   });
 
   try {
+    if (signal?.aborted) {
+      throw new Error('Audit cancelled');
+    }
     const now = Date.now();
     const waitMs = Math.max(0, state.lastStartMs + 3500 - now);
     state.lastStartMs = now + waitMs;
     if (waitMs > 0) {
-      await new Promise((r) => setTimeout(r, waitMs));
+      await new Promise<void>((resolve, reject) => {
+        const onAbort = () => {
+          clearTimeout(t);
+          reject(new Error('Audit cancelled'));
+        };
+        const t = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, waitMs);
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
     }
     return await fn();
   } finally {
@@ -126,18 +154,22 @@ export interface LiveAuditOutput {
 function executePlaywrightOnce(
   targetUrl: string,
   strategy: 'mobile' | 'desktop' | 'both',
-  options?: { deferScreenshotUpload?: boolean; timezone?: string }
+  options?: { deferScreenshotUpload?: boolean; timezone?: string; signal?: AbortSignal }
 ): Promise<LiveAuditOutput> {
   return withPlaywrightSlot(
     () =>
       new Promise((resolve, reject) => {
+        if (options?.signal?.aborted) {
+          return reject(new Error('Audit cancelled'));
+        }
+
         const scriptPath = path.join(process.cwd(), 'run_pagespeed.py');
         const uniqueId = `audit_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
         const tempOutputPath = path.join(process.cwd(), `.temp_${uniqueId}.json`);
 
         const pythonBin = resolvePythonExecutable();
         const tz = options?.timezone || 'Asia/Kolkata';
-        execFile(
+        const child = execFile(
           pythonBin,
           ['-u', scriptPath, targetUrl, tempOutputPath, strategy, tz],
           {
@@ -145,6 +177,11 @@ function executePlaywrightOnce(
             maxBuffer: 30 * 1024 * 1024,
           },
           async (error, _stdout, stderr) => {
+            options?.signal?.removeEventListener('abort', onAbort);
+            if (options?.signal?.aborted) {
+              try { if (fs.existsSync(tempOutputPath)) fs.unlinkSync(tempOutputPath); } catch {}
+              return reject(new Error('Audit cancelled'));
+            }
             try {
               if (fs.existsSync(tempOutputPath)) {
                 const raw = fs.readFileSync(tempOutputPath, 'utf-8');
@@ -265,7 +302,19 @@ function executePlaywrightOnce(
             }
           }
         );
-      })
+
+        const onAbort = () => {
+          try {
+            child.kill();
+          } catch {
+            // ignore
+          }
+          try { if (fs.existsSync(tempOutputPath)) fs.unlinkSync(tempOutputPath); } catch {}
+          reject(new Error('Audit cancelled'));
+        };
+        options?.signal?.addEventListener('abort', onAbort, { once: true });
+      }),
+    options?.signal
   );
 }
 
@@ -278,17 +327,21 @@ function executePlaywrightOnce(
 export async function runPlaywrightLiveAudit(
   targetUrl: string,
   strategy: 'mobile' | 'desktop' | 'both' = 'both',
-  options?: { deferScreenshotUpload?: boolean; timezone?: string }
+  options?: { deferScreenshotUpload?: boolean; timezone?: string; signal?: AbortSignal }
 ): Promise<LiveAuditOutput> {
   const remoteWs = getRemoteBrowserEndpoint();
   const MAX_RETRIES = 2;
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+    if (options?.signal?.aborted) {
+      throw new Error('Audit cancelled');
+    }
     try {
       if (remoteWs) {
-        return await withPlaywrightSlot(() =>
-          runRemotePlaywrightAudit(targetUrl, strategy, options)
+        return await withPlaywrightSlot(
+          () => runRemotePlaywrightAudit(targetUrl, strategy, options),
+          options?.signal
         );
       }
       if (process.env.VERCEL) {
@@ -298,6 +351,9 @@ export async function runPlaywrightLiveAudit(
       }
       return await executePlaywrightOnce(targetUrl, strategy, options);
     } catch (err: unknown) {
+      if (options?.signal?.aborted) {
+        throw new Error('Audit cancelled');
+      }
       lastError = err;
       const msg = err instanceof Error ? err.message.toLowerCase() : '';
       const isRateLimited =
@@ -311,7 +367,17 @@ export async function runPlaywrightLiveAudit(
         console.warn(
           `[LiveAuditor] Attempt ${attempt + 1} failed for ${targetUrl} (${isRateLimited ? '429 rate limit' : 'transient'}). Retrying in ${delayMs}ms...`
         );
-        await new Promise((r) => setTimeout(r, delayMs));
+        await new Promise<void>((resolve, reject) => {
+          const onAbort = () => {
+            clearTimeout(t);
+            reject(new Error('Audit cancelled'));
+          };
+          const t = setTimeout(() => {
+            options?.signal?.removeEventListener('abort', onAbort);
+            resolve();
+          }, delayMs);
+          options?.signal?.addEventListener('abort', onAbort, { once: true });
+        });
         continue;
       }
     }

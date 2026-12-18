@@ -356,6 +356,7 @@ export async function POST(req: NextRequest) {
       const liveResult = await runPlaywrightLiveAudit(parsedUrl, strategy, {
         deferScreenshotUpload: Boolean(deferScreenshotUpload),
         timezone: typeof timezone === 'string' && timezone.trim() ? timezone.trim() : 'Asia/Kolkata',
+        signal: req.signal,
       });
       if (liveResult.success) {
         const pageName = liveResult.pageName || derivePageName(parsedUrl);
@@ -422,6 +423,9 @@ export async function POST(req: NextRequest) {
         return NextResponse.json(result, { headers: NO_CACHE_HEADERS });
       }
     } catch (liveErr) {
+      if (req.signal?.aborted) {
+        return NextResponse.json({ error: 'Audit cancelled' }, { status: 499, headers: NO_CACHE_HEADERS });
+      }
       console.warn('[PageSpeed Route] Playwright live audit attempt failed, trying REST API fallback:', liveErr);
     }
 

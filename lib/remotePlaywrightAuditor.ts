@@ -271,8 +271,12 @@ async function extractScoresAndTbt(page: Page) {
 export async function runRemotePlaywrightAudit(
   targetUrl: string,
   strategy: 'mobile' | 'desktop' | 'both' = 'both',
-  options?: { deferScreenshotUpload?: boolean; timezone?: string }
+  options?: { deferScreenshotUpload?: boolean; timezone?: string; signal?: AbortSignal }
 ): Promise<LiveAuditOutput> {
+  if (options?.signal?.aborted) {
+    throw new Error('Audit cancelled');
+  }
+
   const wsEndpoint = getRemoteBrowserEndpoint();
   if (!wsEndpoint) {
     throw new Error('Remote browser endpoint not configured (BROWSER_WS_ENDPOINT / BROWSERLESS_TOKEN)');
@@ -281,9 +285,19 @@ export async function runRemotePlaywrightAudit(
   const wantMobile = strategy === 'mobile' || strategy === 'both';
   const wantDesktop = strategy === 'desktop' || strategy === 'both';
 
-  let browser;
+  let browser: Awaited<ReturnType<typeof chromium.connectOverCDP>> | undefined;
+  const onAbort = () => {
+    if (browser) {
+      void browser.close().catch(() => undefined);
+    }
+  };
+  options?.signal?.addEventListener('abort', onAbort, { once: true });
+
   try {
     browser = await chromium.connectOverCDP(wsEndpoint).catch(() => chromium.connect(wsEndpoint));
+    if (options?.signal?.aborted) {
+      throw new Error('Audit cancelled');
+    }
     const context = await browser.newContext({
       userAgent:
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Safari/537.36',
@@ -388,7 +402,10 @@ export async function runRemotePlaywrightAudit(
     const mReportUrl = normalizeDeviceReportUrl(baseReportUrl, targetUrl, 'mobile');
     const dReportUrl = normalizeDeviceReportUrl(baseReportUrl, targetUrl, 'desktop');
 
-    const deferUpload = Boolean(options?.deferScreenshotUpload);
+    const deferUpload = Boolean(options?.deferScreenshotUpload) || Boolean(options?.signal?.aborted);
+    if (options?.signal?.aborted) {
+      throw new Error('Audit cancelled');
+    }
     const slug = deriveSlug(targetUrl);
 
     const [mUpload, dUpload] = deferUpload
@@ -429,6 +446,7 @@ export async function runRemotePlaywrightAudit(
       },
     };
   } finally {
+    options?.signal?.removeEventListener('abort', onAbort);
     if (browser) {
       await browser.close().catch(() => undefined);
     }

@@ -113,6 +113,23 @@ function isAbortLikeError(err: unknown): boolean {
 export interface PageAuditOptions {
   onDeviceComplete?: (screenType: ScreenType, result: DeviceAuditResult) => void;
   isCancelled?: () => boolean;
+  signal?: AbortSignal;
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (ms <= 0) return Promise.resolve(!signal?.aborted);
+  if (signal?.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 function buildUnifiedErrorPageResult(
@@ -148,16 +165,18 @@ export async function auditPageWithRetry(
   const TIMEOUT_MS = 360000;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    if (options?.isCancelled?.()) {
+    if (options?.signal?.aborted || options?.isCancelled?.()) {
       return buildUnifiedErrorPageResult(url, 'Audit cancelled');
     }
 
     const controller = new AbortController();
     let timeoutId: NodeJS.Timeout | number | undefined;
+    const onExternalAbort = () => controller.abort('Audit cancelled');
+    options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
 
     try {
       timeoutId = setTimeout(() => {
-        controller.abort('PageSpeed audit timed out after 240s');
+        controller.abort('PageSpeed audit timed out after 360s');
       }, TIMEOUT_MS);
 
       const timestamp = Date.now();
@@ -238,7 +257,10 @@ export async function auditPageWithRetry(
         console.warn(
           `[AuditEngine] 429 Rate Limit on ${url}. Waiting ${backoff}ms before retry ${attempt + 1}/${maxRetries}...`
         );
-        await new Promise((r) => setTimeout(r, backoff));
+        const okToContinue = await sleepAbortable(backoff, options?.signal);
+        if (!okToContinue || options?.isCancelled?.()) {
+          return buildUnifiedErrorPageResult(url, 'Audit cancelled');
+        }
         continue;
       }
 
@@ -370,13 +392,20 @@ export async function auditPageWithRetry(
         errorMessage: partialOrFullError,
       };
     } catch (err: unknown) {
+      if (options?.signal?.aborted || options?.isCancelled?.()) {
+        return buildUnifiedErrorPageResult(url, 'Audit cancelled');
+      }
+
       const isAbort = isAbortLikeError(err);
       if (isAbort && attempt < maxRetries) {
         const backoff = delayMs * Math.pow(2, attempt) + Math.floor(Math.random() * 1000);
         console.warn(
           `[AuditEngine] Timeout on ${url}. Waiting ${backoff}ms before retry ${attempt + 1}/${maxRetries}...`
         );
-        await new Promise((r) => setTimeout(r, backoff));
+        const okToContinue = await sleepAbortable(backoff, options?.signal);
+        if (!okToContinue || options?.isCancelled?.()) {
+          return buildUnifiedErrorPageResult(url, 'Audit cancelled');
+        }
         continue;
       }
 
@@ -402,6 +431,7 @@ export async function auditPageWithRetry(
       });
       return errRes;
     } finally {
+      options?.signal?.removeEventListener('abort', onExternalAbort);
       if (timeoutId) {
         clearTimeout(timeoutId);
       }
@@ -412,8 +442,30 @@ export async function auditPageWithRetry(
 }
 
 const MAX_CONCURRENT_BACKGROUND_UPLOADS = 1;
-const backgroundUploadQueue: Array<() => Promise<void>> = [];
+const backgroundUploadQueue: Array<{
+  run: () => Promise<void>;
+  cancel: () => void;
+}> = [];
+const activeUploadControllers = new Set<AbortController>();
 let activeUploadCount = 0;
+
+/**
+ * Immediately cancels all pending and in-flight background screenshot uploads.
+ */
+export function cancelAllBackgroundUploads(): void {
+  while (backgroundUploadQueue.length > 0) {
+    const queued = backgroundUploadQueue.shift();
+    queued?.cancel();
+  }
+  activeUploadControllers.forEach((ctrl) => {
+    try {
+      ctrl.abort('Upload cancelled');
+    } catch {
+      // ignore
+    }
+  });
+  activeUploadControllers.clear();
+}
 
 /**
  * Ensures screenshot payloads stay well below Vercel's 4.5 MB serverless body limit
@@ -459,7 +511,7 @@ function drainBackgroundUploadQueue(): void {
     const job = backgroundUploadQueue.shift();
     if (!job) break;
     activeUploadCount++;
-    void job().finally(() => {
+    void job.run().finally(() => {
       setTimeout(() => {
         activeUploadCount = Math.max(0, activeUploadCount - 1);
         drainBackgroundUploadQueue();
@@ -475,49 +527,88 @@ function drainBackgroundUploadQueue(): void {
 export function enqueueBackgroundScreenshotUpload(
   url: string,
   screenType: ScreenType,
-  dataUri: string
-): Promise<{ imgbbUrl: string; directImageUrl?: string | null }> {
-  return new Promise((resolve) => {
-    backgroundUploadQueue.push(async () => {
-      const strategy = screenType.toLowerCase() as 'mobile' | 'desktop';
-      const payloadUri = await compressDataUriIfNeeded(dataUri);
-      const MAX_UPLOAD_RETRIES = 3;
+  dataUri: string,
+  signal?: AbortSignal
+): Promise<{ imgbbUrl: string; directImageUrl?: string | null; cancelled?: boolean }> {
+  if (signal?.aborted) {
+    return Promise.resolve({ imgbbUrl: '', directImageUrl: null, cancelled: true });
+  }
 
-      for (let attempt = 0; attempt <= MAX_UPLOAD_RETRIES; attempt++) {
-        try {
-          const res = await fetch('/api/screenshots/upload', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ dataUri: payloadUri, url, strategy }),
-          });
-          if (!res.ok) {
-            if (attempt < MAX_UPLOAD_RETRIES && (res.status >= 500 || res.status === 429)) {
-              await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
+  return new Promise((resolve) => {
+    backgroundUploadQueue.push({
+      cancel: () => resolve({ imgbbUrl: '', directImageUrl: null, cancelled: true }),
+      run: async () => {
+        if (signal?.aborted) {
+          resolve({ imgbbUrl: '', directImageUrl: null, cancelled: true });
+          return;
+        }
+
+        const strategy = screenType.toLowerCase() as 'mobile' | 'desktop';
+        const payloadUri = await compressDataUriIfNeeded(dataUri);
+        const MAX_UPLOAD_RETRIES = 3;
+
+        for (let attempt = 0; attempt <= MAX_UPLOAD_RETRIES; attempt++) {
+          if (signal?.aborted) {
+            resolve({ imgbbUrl: '', directImageUrl: null, cancelled: true });
+            return;
+          }
+
+          const ctrl = new AbortController();
+          activeUploadControllers.add(ctrl);
+          const onAbort = () => ctrl.abort('Upload cancelled');
+          signal?.addEventListener('abort', onAbort, { once: true });
+
+          try {
+            const res = await fetch('/api/screenshots/upload', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ dataUri: payloadUri, url, strategy }),
+              signal: ctrl.signal,
+            });
+            if (!res.ok) {
+              if (attempt < MAX_UPLOAD_RETRIES && (res.status >= 500 || res.status === 429)) {
+                const ok = await sleepAbortable(2000 * (attempt + 1), signal);
+                if (!ok) {
+                  resolve({ imgbbUrl: '', directImageUrl: null, cancelled: true });
+                  return;
+                }
+                continue;
+              }
+              resolve({ imgbbUrl: 'Upload failed', directImageUrl: null });
+              return;
+            }
+            const data = await res.json();
+            const uploadedUrl = typeof data.imgbbUrl === 'string' ? data.imgbbUrl : '';
+            if (uploadedUrl.startsWith('http')) {
+              resolve({
+                imgbbUrl: uploadedUrl,
+                directImageUrl: data.directImageUrl || null,
+              });
+              return;
+            }
+            resolve({ imgbbUrl: 'Upload failed', directImageUrl: null });
+            return;
+          } catch {
+            if (signal?.aborted || ctrl.signal.aborted) {
+              resolve({ imgbbUrl: '', directImageUrl: null, cancelled: true });
+              return;
+            }
+            if (attempt < MAX_UPLOAD_RETRIES) {
+              const ok = await sleepAbortable(2000 * (attempt + 1), signal);
+              if (!ok) {
+                resolve({ imgbbUrl: '', directImageUrl: null, cancelled: true });
+                return;
+              }
               continue;
             }
             resolve({ imgbbUrl: 'Upload failed', directImageUrl: null });
             return;
+          } finally {
+            signal?.removeEventListener('abort', onAbort);
+            activeUploadControllers.delete(ctrl);
           }
-          const data = await res.json();
-          const uploadedUrl = typeof data.imgbbUrl === 'string' ? data.imgbbUrl : '';
-          if (uploadedUrl.startsWith('http')) {
-            resolve({
-              imgbbUrl: uploadedUrl,
-              directImageUrl: data.directImageUrl || null,
-            });
-            return;
-          }
-          resolve({ imgbbUrl: 'Upload failed', directImageUrl: null });
-          return;
-        } catch {
-          if (attempt < MAX_UPLOAD_RETRIES) {
-            await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
-            continue;
-          }
-          resolve({ imgbbUrl: 'Upload failed', directImageUrl: null });
-          return;
         }
-      }
+      },
     });
     drainBackgroundUploadQueue();
   });

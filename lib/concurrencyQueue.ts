@@ -37,6 +37,22 @@ export interface WorkerPoolOptions<T, R> {
     total: number
   ) => void;
   isCancelled?: () => boolean;
+  signal?: AbortSignal;
+}
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 export async function runWorkerPool<T, R>(options: WorkerPoolOptions<T, R>): Promise<(R | null)[]> {
@@ -51,10 +67,11 @@ export async function runWorkerPool<T, R>(options: WorkerPoolOptions<T, R>): Pro
     onItemComplete,
     onItemError,
     isCancelled,
+    signal,
   } = options;
 
   const total = items.length;
-  if (total === 0) return [];
+  if (total === 0 || signal?.aborted) return [];
 
   const results: (R | null)[] = new Array(total).fill(null);
   const activeIndices = new Set<number>();
@@ -66,26 +83,38 @@ export async function runWorkerPool<T, R>(options: WorkerPoolOptions<T, R>): Pro
   return new Promise<(R | null)[]>((resolve) => {
     let hasResolved = false;
 
+    const finishNow = () => {
+      if (hasResolved) return;
+      hasResolved = true;
+      signal?.removeEventListener('abort', finishNow);
+      resolve(results);
+    };
+
     const checkDone = () => {
       if (hasResolved) return;
-      if (completedCount >= total || (isCancelled && isCancelled() && activeIndices.size === 0)) {
-        hasResolved = true;
-        resolve(results);
+      if (
+        signal?.aborted ||
+        completedCount >= total ||
+        (isCancelled && isCancelled() && activeIndices.size === 0)
+      ) {
+        finishNow();
       }
     };
 
+    signal?.addEventListener('abort', finishNow, { once: true });
+
     const runWorker = async (initialDelayMs: number) => {
       if (initialDelayMs > 0) {
-        await new Promise((r) => setTimeout(r, initialDelayMs));
+        await sleepWithSignal(initialDelayMs, signal);
       }
 
-      if (isCancelled && isCancelled()) {
+      if (signal?.aborted || (isCancelled && isCancelled())) {
         checkDone();
         return;
       }
 
-      while (nextIndex < total) {
-        if (isCancelled && isCancelled()) {
+      while (nextIndex < total && !hasResolved) {
+        if (signal?.aborted || (isCancelled && isCancelled())) {
           checkDone();
           return;
         }
@@ -141,13 +170,13 @@ export async function runWorkerPool<T, R>(options: WorkerPoolOptions<T, R>): Pro
         checkDone();
 
         // Brief cooldown (1s - 1.5s) between consecutive URLs before picking up the next item
-        if (nextIndex < total && !(isCancelled && isCancelled())) {
+        if (nextIndex < total && !signal?.aborted && !(isCancelled && isCancelled())) {
           const [minCooldownMs, maxCooldownMs] = cooldownDelayRangeMs;
           const cooldownSpanMs = Math.max(0, maxCooldownMs - minCooldownMs);
           const cooldownMs =
             minCooldownMs + Math.floor(Math.random() * (cooldownSpanMs + 1));
           if (cooldownMs > 0) {
-            await new Promise((r) => setTimeout(r, cooldownMs));
+            await sleepWithSignal(cooldownMs, signal);
           }
         }
       }

@@ -20,6 +20,7 @@ import {
 import { runWorkerPool } from '@/lib/concurrencyQueue';
 import {
   auditPageWithRetry,
+  cancelAllBackgroundUploads,
   DeviceAuditResult,
   enqueueBackgroundScreenshotUpload,
 } from '@/lib/auditEngine';
@@ -99,6 +100,8 @@ export default function HomePage() {
 
   const [isAuditing, setIsAuditing] = useState(false);
   const cancelRequestedRef = useRef(false);
+  const auditAbortControllerRef = useRef<AbortController | null>(null);
+  const auditRunIdRef = useRef<number>(0);
 
   // Modal States
   const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
@@ -173,8 +176,13 @@ export default function HomePage() {
     itemId: string,
     targetUrl: string,
     screenType: ScreenType,
-    devRes: DeviceAuditResult
+    devRes: DeviceAuditResult,
+    runId?: number,
+    signal?: AbortSignal
   ) => {
+    if (signal?.aborted || (typeof runId === 'number' && runId !== auditRunIdRef.current)) {
+      return;
+    }
     if (devRes.rateLimited || devRes.quotaExhausted) {
       setRateLimitBanner(
         devRes.errorMessage ||
@@ -205,9 +213,12 @@ export default function HomePage() {
     const screenshotDataUri = devRes.metrics.screenshotDataUri;
     const hasUploadedLink =
       devRes.metrics.imgbbUrl && devRes.metrics.imgbbUrl.startsWith('http');
-    if (devRes.success && screenshotDataUri && !hasUploadedLink) {
-      void enqueueBackgroundScreenshotUpload(targetUrl, screenType, screenshotDataUri).then(
-        ({ imgbbUrl, directImageUrl }) => {
+    if (devRes.success && screenshotDataUri && !hasUploadedLink && !signal?.aborted) {
+      void enqueueBackgroundScreenshotUpload(targetUrl, screenType, screenshotDataUri, signal).then(
+        ({ imgbbUrl, directImageUrl, cancelled }) => {
+          if (cancelled || signal?.aborted || (typeof runId === 'number' && runId !== auditRunIdRef.current)) {
+            return;
+          }
           setItems((prev) =>
             prev.map((item) => {
               if (item.id !== itemId) return item;
@@ -235,6 +246,10 @@ export default function HomePage() {
   const handleRunAudit = async (urls: string[]) => {
     if (urls.length === 0 || isAuditing) return;
 
+    auditAbortControllerRef.current?.abort('Superseded by new audit');
+    const controller = new AbortController();
+    auditAbortControllerRef.current = controller;
+    const runId = ++auditRunIdRef.current;
     cancelRequestedRef.current = false;
     activeSavedReportIdRef.current = null;
     setIsAuditing(true);
@@ -304,8 +319,10 @@ export default function HomePage() {
       concurrency: cappedConcurrency,
       staggerDelayMs: 2500,
       cooldownDelayRangeMs: [1000, 1500],
-      isCancelled: () => cancelRequestedRef.current,
+      signal: controller.signal,
+      isCancelled: () => cancelRequestedRef.current || controller.signal.aborted || runId !== auditRunIdRef.current,
       onItemStart: (currentUrl, idx, activeCount, activeUrls) => {
+        if (controller.signal.aborted || runId !== auditRunIdRef.current) return;
         const itemId = initialItems[idx].id;
         // Start unified Mobile + Desktop audit session for this URL
         setItems((prev) =>
@@ -331,14 +348,22 @@ export default function HomePage() {
         }));
       },
       task: async (currentUrl, idx) => {
+        if (controller.signal.aborted || runId !== auditRunIdRef.current) {
+          return initialItems[idx];
+        }
         const itemId = initialItems[idx].id;
 
         const auditRes = await auditPageWithRetry(currentUrl, apiKey, 2, 3000, {
-          isCancelled: () => cancelRequestedRef.current,
+          signal: controller.signal,
+          isCancelled: () => cancelRequestedRef.current || controller.signal.aborted || runId !== auditRunIdRef.current,
           onDeviceComplete: (screenType, devRes) => {
-            applyDeviceAuditUpdate(itemId, currentUrl, screenType, devRes);
+            applyDeviceAuditUpdate(itemId, currentUrl, screenType, devRes, runId, controller.signal);
           },
         });
+
+        if (controller.signal.aborted || runId !== auditRunIdRef.current) {
+          return initialItems[idx];
+        }
 
         if (auditRes.rateLimited || auditRes.quotaExhausted) {
           setRateLimitBanner(
@@ -376,6 +401,7 @@ export default function HomePage() {
         return initialItems[idx];
       },
       onItemComplete: (_url, _idx, _result, completedCount, totalCount, activeCount) => {
+        if (controller.signal.aborted || runId !== auditRunIdRef.current) return;
         setProgress((prev) => ({
           ...prev,
           completed: completedCount,
@@ -385,6 +411,7 @@ export default function HomePage() {
         }));
       },
       onItemError: (_url, _idx, _err, completedCount, totalCount) => {
+        if (controller.signal.aborted || runId !== auditRunIdRef.current) return;
         setProgress((prev) => ({
           ...prev,
           completed: completedCount,
@@ -393,6 +420,11 @@ export default function HomePage() {
       },
     });
 
+    if (controller.signal.aborted || runId !== auditRunIdRef.current) {
+      return;
+    }
+
+    auditAbortControllerRef.current = null;
     setIsAuditing(false);
     setProgress((prev) => ({
       ...prev,
@@ -582,8 +614,40 @@ export default function HomePage() {
   };
 
   const handleCancelAudit = () => {
+    auditRunIdRef.current += 1;
     cancelRequestedRef.current = true;
+    if (auditAbortControllerRef.current) {
+      auditAbortControllerRef.current.abort('Stopped by user');
+      auditAbortControllerRef.current = null;
+    }
+    cancelAllBackgroundUploads();
     setIsAuditing(false);
+    setProgress((prev) => ({
+      ...prev,
+      activeCount: 0,
+      activeUrls: [],
+      status: 'cancelled',
+    }));
+
+    // Keep completed rows intact; immediately reset any running/queued rows to idle
+    setItems((prev) =>
+      prev.map((item) => {
+        const mRunning = item.mobile.status === 'running';
+        const dRunning = item.desktop.status === 'running';
+        const itemRunning = item.status === 'running';
+        if (!itemRunning && !mRunning && !dRunning) {
+          return item;
+        }
+        const mDone = item.mobile.status === 'completed';
+        const dDone = item.desktop.status === 'completed';
+        return {
+          ...item,
+          status: mDone && dDone ? 'completed' : 'pending',
+          mobile: mRunning ? { ...item.mobile, status: 'pending' } : item.mobile,
+          desktop: dRunning ? { ...item.desktop, status: 'pending' } : item.desktop,
+        };
+      })
+    );
   };
 
   const handleCommentChange = (itemId: string, screenType: ScreenType, comment: string) => {

@@ -367,9 +367,14 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                             </button>
                           </div>
                         )
-                      ) : isMobileRunning || (isMobileCompleted && item.mobile.screenshotDataUri) ? (
+                      ) : isMobileRunning || item.mobile.capturingScreenshot || (isMobileCompleted && item.mobile.screenshotDataUri) ? (
                         <span className="text-amber-600 font-medium italic text-[11px] flex items-center gap-1">
-                          <RotateCw className="w-3 h-3 animate-spin" /> {isMobileCompleted ? 'Uploading...' : 'Generating...'}
+                          <RotateCw className="w-3 h-3 animate-spin" />{' '}
+                          {item.mobile.capturingScreenshot
+                            ? 'Capturing...'
+                            : isMobileCompleted
+                            ? 'Uploading...'
+                            : 'Generating...'}
                         </span>
                       ) : (
                         <span className="text-slate-400 italic text-[11px]">-</span>
@@ -402,9 +407,14 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                             )}
                           </button>
                         </div>
-                      ) : isMobileRunning || (isMobileCompleted && item.mobile.screenshotDataUri) ? (
+                      ) : isMobileRunning || item.mobile.capturingScreenshot || (isMobileCompleted && item.mobile.screenshotDataUri) ? (
                         <span className="text-amber-600 font-medium italic text-[11px] flex items-center gap-1">
-                          <RotateCw className="w-3 h-3 animate-spin" /> {isMobileCompleted ? 'Uploading...' : 'Generating...'}
+                          <RotateCw className="w-3 h-3 animate-spin" />{' '}
+                          {item.mobile.capturingScreenshot
+                            ? 'Capturing...'
+                            : isMobileCompleted
+                            ? 'Uploading...'
+                            : 'Generating...'}
                         </span>
                       ) : (
                         <span className="text-slate-400 italic text-[11px]">-</span>
@@ -515,9 +525,14 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                             </button>
                           </div>
                         )
-                      ) : isDesktopRunning || (isDesktopCompleted && item.desktop.screenshotDataUri) ? (
+                      ) : isDesktopRunning || item.desktop.capturingScreenshot || (isDesktopCompleted && item.desktop.screenshotDataUri) ? (
                         <span className="text-amber-600 font-medium italic text-[11px] flex items-center gap-1">
-                          <RotateCw className="w-3 h-3 animate-spin" /> {isDesktopCompleted ? 'Uploading...' : 'Generating...'}
+                          <RotateCw className="w-3 h-3 animate-spin" />{' '}
+                          {item.desktop.capturingScreenshot
+                            ? 'Capturing...'
+                            : isDesktopCompleted
+                            ? 'Uploading...'
+                            : 'Generating...'}
                         </span>
                       ) : (
                         <span className="text-slate-400 italic text-[11px]">-</span>
@@ -550,9 +565,14 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                             )}
                           </button>
                         </div>
-                      ) : isDesktopRunning || (isDesktopCompleted && item.desktop.screenshotDataUri) ? (
+                      ) : isDesktopRunning || item.desktop.capturingScreenshot || (isDesktopCompleted && item.desktop.screenshotDataUri) ? (
                         <span className="text-amber-600 font-medium italic text-[11px] flex items-center gap-1">
-                          <RotateCw className="w-3 h-3 animate-spin" /> {isDesktopCompleted ? 'Uploading...' : 'Generating...'}
+                          <RotateCw className="w-3 h-3 animate-spin" />{' '}
+                          {item.desktop.capturingScreenshot
+                            ? 'Capturing...'
+                            : isDesktopCompleted
+                            ? 'Uploading...'
+                            : 'Generating...'}
                         </span>
                       ) : (
                         <span className="text-slate-400 italic text-[11px]">-</span>

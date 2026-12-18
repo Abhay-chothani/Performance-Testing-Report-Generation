@@ -34,7 +34,7 @@ async function waitForScoresAndThumbnail(
       });
     }
 
-    await new Promise((r) => setTimeout(r, 2000));
+    await new Promise((r) => setTimeout(r, 1500));
 
     const evalRes = await page.evaluate((tabSel) => {
       if (tabSel) {
@@ -108,7 +108,7 @@ async function waitForScoresAndThumbnail(
 
 async function prepareCleanReportView(page: Page): Promise<void> {
   try {
-    await page.waitForLoadState('networkidle', { timeout: 10000 });
+    await page.waitForLoadState('networkidle', { timeout: 4000 });
   } catch {
     // non-fatal
   }
@@ -129,18 +129,18 @@ async function prepareCleanReportView(page: Page): Promise<void> {
     );
     if (cookieBtn && (await cookieBtn.isVisible())) {
       await cookieBtn.click();
-      await new Promise((r) => setTimeout(r, 300));
+      await new Promise((r) => setTimeout(r, 200));
     }
   } catch {
     // non-fatal
   }
 
   await page.evaluate(async () => {
-    const step = 700;
+    const step = 1200;
     const maxScroll = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
     for (let y = 0; y <= maxScroll; y += step) {
       window.scrollTo(0, y);
-      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((r) => setTimeout(r, 50));
     }
     window.scrollTo({ top: 0, behavior: 'instant' });
 
@@ -162,7 +162,7 @@ async function prepareCleanReportView(page: Page): Promise<void> {
   });
   await page.setViewportSize({ width: targetWidth, height: 900 });
 
-  await new Promise((r) => setTimeout(r, 800));
+  await new Promise((r) => setTimeout(r, 400));
 }
 
 /**
@@ -337,7 +337,7 @@ export async function runRemotePlaywrightAudit(
       if (!mReady) {
         throw new Error('Mobile audit failed: PageSpeed gauges never appeared');
       }
-      await new Promise((r) => setTimeout(r, 2000));
+      await new Promise((r) => setTimeout(r, 800));
       await prepareCleanReportView(page);
 
       mobileUrl = page.url();
@@ -382,7 +382,7 @@ export async function runRemotePlaywrightAudit(
         }
       }
 
-      await new Promise((r) => setTimeout(r, 2000));
+      await new Promise((r) => setTimeout(r, 800));
       await prepareCleanReportView(page);
 
       desktopUrl = page.url();

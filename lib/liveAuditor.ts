@@ -339,7 +339,7 @@ export async function runPlaywrightLiveAudit(
   options?: { deferScreenshotUpload?: boolean; timezone?: string; concurrency?: number; signal?: AbortSignal }
 ): Promise<LiveAuditOutput> {
   const remoteWs = getRemoteBrowserEndpoint();
-  const MAX_RETRIES = remoteWs ? 3 : 2;
+  const MAX_RETRIES = remoteWs ? 1 : 2;
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
@@ -374,9 +374,11 @@ export async function runPlaywrightLiveAudit(
         msg.includes('quota');
 
       if (attempt < MAX_RETRIES) {
-        const jitter = Math.floor(Math.random() * 3000);
-        const delayMs = isRateLimited
-          ? 8000 * (attempt + 1) + jitter
+        const jitter = Math.floor(Math.random() * 1500);
+        const delayMs = remoteWs
+          ? 3000 + jitter
+          : isRateLimited
+          ? 15000 * (attempt + 1)
           : 5000 * (attempt + 1);
         console.warn(
           `[LiveAuditor] Attempt ${attempt + 1} failed for ${targetUrl} (${isRateLimited ? '429 rate limit' : 'transient'}). Retrying in ${delayMs}ms...`

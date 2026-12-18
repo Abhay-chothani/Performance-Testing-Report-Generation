@@ -29,6 +29,7 @@ export interface AuditMetrics {
   screenshotDataUri?: string | null;
   imgbbUrl?: string | null;
   directImageUrl?: string | null;
+  capturingScreenshot?: boolean;
   reportUrl: string;
   comment: string;
   status: 'pending' | 'running' | 'completed' | 'error';

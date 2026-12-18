@@ -411,9 +411,20 @@ export default function HomePage() {
           !auditRes.desktop.screenshotDataUri;
 
         if ((missingM || missingD) && !controller.signal.aborted) {
+          setItems((prev) =>
+            prev.map((item) =>
+              item.id === itemId
+                ? {
+                    ...item,
+                    mobile: missingM ? { ...item.mobile, capturingScreenshot: true } : item.mobile,
+                    desktop: missingD ? { ...item.desktop, capturingScreenshot: true } : item.desktop,
+                  }
+                : item
+            )
+          );
+
           void enqueueMissingScreenshotCapture(currentUrl, controller.signal).then((rec) => {
             if (rec.cancelled || controller.signal.aborted || runId !== auditRunIdRef.current) return;
-            if (!rec.mobileImgbbUrl && !rec.desktopImgbbUrl) return;
             setItems((prev) =>
               prev.map((item) => {
                 if (item.id !== itemId) return item;
@@ -424,6 +435,7 @@ export default function HomePage() {
                   reportUrl: nextBase,
                   mobile: {
                     ...item.mobile,
+                    capturingScreenshot: false,
                     reportUrl: nextBase
                       ? normalizeDeviceReportUrl(nextBase, item.pageUrl, 'mobile')
                       : item.mobile.reportUrl,
@@ -434,6 +446,7 @@ export default function HomePage() {
                   },
                   desktop: {
                     ...item.desktop,
+                    capturingScreenshot: false,
                     reportUrl: nextBase
                       ? normalizeDeviceReportUrl(nextBase, item.pageUrl, 'desktop')
                       : item.desktop.reportUrl,
@@ -688,8 +701,8 @@ export default function HomePage() {
     // Keep completed rows intact; immediately reset any running/queued rows to idle
     setItems((prev) =>
       prev.map((item) => {
-        const mRunning = item.mobile.status === 'running';
-        const dRunning = item.desktop.status === 'running';
+        const mRunning = item.mobile.status === 'running' || item.mobile.capturingScreenshot;
+        const dRunning = item.desktop.status === 'running' || item.desktop.capturingScreenshot;
         const itemRunning = item.status === 'running';
         if (!itemRunning && !mRunning && !dRunning) {
           return item;
@@ -699,8 +712,12 @@ export default function HomePage() {
         return {
           ...item,
           status: mDone && dDone ? 'completed' : 'pending',
-          mobile: mRunning ? { ...item.mobile, status: 'pending' } : item.mobile,
-          desktop: dRunning ? { ...item.desktop, status: 'pending' } : item.desktop,
+          mobile: mRunning
+            ? { ...item.mobile, status: mDone ? 'completed' : 'pending', capturingScreenshot: false }
+            : item.mobile,
+          desktop: dRunning
+            ? { ...item.desktop, status: dDone ? 'completed' : 'pending', capturingScreenshot: false }
+            : item.desktop,
         };
       })
     );

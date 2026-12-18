@@ -253,8 +253,8 @@ async def audit(target_url: str, strategy: str = "both"):
                 except:
                     pass
 
-                # Capture real pagespeed.web.dev full-page mobile screenshot (PNG)
-                m_bytes = await page.screenshot(type="png", full_page=True)
+                # Capture real pagespeed.web.dev full-page mobile screenshot (JPEG quality 85)
+                m_bytes = await page.screenshot(type="jpeg", quality=85, full_page=True)
                 if not m_bytes or len(m_bytes) < 10000:
                     raise Exception("Mobile full-page screenshot was empty or unexpectedly small")
                 m_b64 = base64.b64encode(m_bytes).decode('utf-8')
@@ -333,8 +333,8 @@ async def audit(target_url: str, strategy: str = "both"):
                 except:
                     pass
 
-                # Capture real pagespeed.web.dev full-page desktop screenshot (PNG)
-                d_bytes = await page.screenshot(type="png", full_page=True)
+                # Capture real pagespeed.web.dev full-page desktop screenshot (JPEG quality 85)
+                d_bytes = await page.screenshot(type="jpeg", quality=85, full_page=True)
                 if not d_bytes or len(d_bytes) < 10000:
                     raise Exception("Desktop full-page screenshot was empty or unexpectedly small")
                 d_b64 = base64.b64encode(d_bytes).decode('utf-8')

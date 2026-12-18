@@ -407,9 +407,45 @@ export async function auditPageWithRetry(
   return buildUnifiedErrorPageResult(url, 'Timed out — click Re-run to retry');
 }
 
-const MAX_CONCURRENT_BACKGROUND_UPLOADS = 2;
+const MAX_CONCURRENT_BACKGROUND_UPLOADS = 1;
 const backgroundUploadQueue: Array<() => Promise<void>> = [];
 let activeUploadCount = 0;
+
+/**
+ * Ensures screenshot payloads stay well below Vercel's 4.5 MB serverless body limit
+ * by re-encoding oversized data URIs as JPEG (0.82) in the browser if needed.
+ */
+async function compressDataUriIfNeeded(dataUri: string): Promise<string> {
+  if (typeof window === 'undefined' || dataUri.length <= 2_500_000) {
+    return dataUri;
+  }
+
+  return await new Promise<string>((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const scale = img.width > 1440 ? 1440 / img.width : 1;
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUri);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const compressed = canvas.toDataURL('image/jpeg', 0.82);
+        resolve(compressed.length < dataUri.length ? compressed : dataUri);
+      } catch {
+        resolve(dataUri);
+      }
+    };
+    img.onerror = () => resolve(dataUri);
+    img.src = dataUri;
+  });
+}
 
 function drainBackgroundUploadQueue(): void {
   while (
@@ -420,15 +456,17 @@ function drainBackgroundUploadQueue(): void {
     if (!job) break;
     activeUploadCount++;
     void job().finally(() => {
-      activeUploadCount = Math.max(0, activeUploadCount - 1);
-      drainBackgroundUploadQueue();
+      setTimeout(() => {
+        activeUploadCount = Math.max(0, activeUploadCount - 1);
+        drainBackgroundUploadQueue();
+      }, 500);
     });
   }
 }
 
 /**
- * Queues a screenshot upload to ImgBB (`ibb.co`) asynchronously in a separate background queue
- * (max 2 concurrent uploads) so active Lighthouse tests and the audit worker pool are never blocked.
+ * Queues a screenshot upload to ImgBB (`ibb.co`) asynchronously in a serialized background queue
+ * so active Lighthouse tests are never blocked and ImgBB rate limits / Vercel 4.5 MB limits are respected.
  */
 export function enqueueBackgroundScreenshotUpload(
   url: string,
@@ -438,18 +476,19 @@ export function enqueueBackgroundScreenshotUpload(
   return new Promise((resolve) => {
     backgroundUploadQueue.push(async () => {
       const strategy = screenType.toLowerCase() as 'mobile' | 'desktop';
-      const MAX_UPLOAD_RETRIES = 2;
+      const payloadUri = await compressDataUriIfNeeded(dataUri);
+      const MAX_UPLOAD_RETRIES = 3;
 
       for (let attempt = 0; attempt <= MAX_UPLOAD_RETRIES; attempt++) {
         try {
           const res = await fetch('/api/screenshots/upload', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ dataUri, url, strategy }),
+            body: JSON.stringify({ dataUri: payloadUri, url, strategy }),
           });
           if (!res.ok) {
-            if (attempt < MAX_UPLOAD_RETRIES && res.status >= 500) {
-              await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+            if (attempt < MAX_UPLOAD_RETRIES && (res.status >= 500 || res.status === 429)) {
+              await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
               continue;
             }
             resolve({ imgbbUrl: 'Upload failed', directImageUrl: null });
@@ -468,7 +507,7 @@ export function enqueueBackgroundScreenshotUpload(
           return;
         } catch {
           if (attempt < MAX_UPLOAD_RETRIES) {
-            await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+            await new Promise((r) => setTimeout(r, 2000 * (attempt + 1)));
             continue;
           }
           resolve({ imgbbUrl: 'Upload failed', directImageUrl: null });

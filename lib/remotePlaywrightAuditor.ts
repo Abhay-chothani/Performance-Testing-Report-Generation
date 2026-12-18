@@ -167,9 +167,9 @@ async function prepareCleanReportView(page: Page): Promise<void> {
 
 /**
  * Captures the full scrollable width & height of the page via CDP `Page.captureScreenshot`
- * with explicit `Emulation.setDeviceMetricsOverride` and `clip` so Browserless never clips at 800px.
+ * as JPEG (quality 85) so payloads stay compact (~400-800 KB) well under Vercel's 4.5 MB limit.
  */
-async function captureFullPagePng(page: Page): Promise<Buffer> {
+async function captureFullPageScreenshot(page: Page): Promise<Buffer> {
   const dims = await page.evaluate(() => ({
     width: Math.min(
       1920,
@@ -191,7 +191,8 @@ async function captureFullPagePng(page: Page): Promise<Buffer> {
     });
     await new Promise((r) => setTimeout(r, 300));
     const { data } = await cdp.send('Page.captureScreenshot', {
-      format: 'png',
+      format: 'jpeg',
+      quality: 85,
       captureBeyondViewport: true,
       fromSurface: true,
       clip: {
@@ -206,7 +207,7 @@ async function captureFullPagePng(page: Page): Promise<Buffer> {
     return Buffer.from(data, 'base64');
   } catch {
     await page.setViewportSize({ width: dims.width, height: 900 });
-    return await page.screenshot({ type: 'png', fullPage: true });
+    return await page.screenshot({ type: 'jpeg', quality: 85, fullPage: true });
   }
 }
 
@@ -329,7 +330,7 @@ export async function runRemotePlaywrightAudit(
       }
 
       mobileScores = await extractScoresAndTbt(page);
-      const mBuf = await captureFullPagePng(page);
+      const mBuf = await captureFullPageScreenshot(page);
       if (!mBuf || mBuf.length < 10000) {
         throw new Error('Mobile full-page screenshot was empty or unexpectedly small');
       }
@@ -374,7 +375,7 @@ export async function runRemotePlaywrightAudit(
       }
 
       desktopScores = await extractScoresAndTbt(page);
-      const dBuf = await captureFullPagePng(page);
+      const dBuf = await captureFullPageScreenshot(page);
       if (!dBuf || dBuf.length < 10000) {
         throw new Error('Desktop full-page screenshot was empty or unexpectedly small');
       }
@@ -414,7 +415,7 @@ export async function runRemotePlaywrightAudit(
         screenshotUrl: mImgbbUrl,
         imgbbUrl: mImgbbUrl,
         directImageUrl: !deferUpload && mUpload?.success ? mUpload.url : undefined,
-        screenshotData: mobileB64 ? `data:image/png;base64,${mobileB64}` : undefined,
+        screenshotData: mobileB64 ? `data:image/jpeg;base64,${mobileB64}` : undefined,
       },
       desktop: {
         ...desktopScores,
@@ -422,7 +423,7 @@ export async function runRemotePlaywrightAudit(
         screenshotUrl: dImgbbUrl,
         imgbbUrl: dImgbbUrl,
         directImageUrl: !deferUpload && dUpload?.success ? dUpload.url : undefined,
-        screenshotData: desktopB64 ? `data:image/png;base64,${desktopB64}` : undefined,
+        screenshotData: desktopB64 ? `data:image/jpeg;base64,${desktopB64}` : undefined,
       },
     };
   } finally {

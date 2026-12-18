@@ -199,10 +199,10 @@ function executePlaywrightOnce(
                   const dDirectUrl = !deferUpload && dUpload?.success ? dUpload.url : undefined;
 
                   const mDataUri = data.mobile?.screenshotData
-                    ? `data:image/png;base64,${cleanBase64(data.mobile.screenshotData)}`
+                    ? `data:image/jpeg;base64,${cleanBase64(data.mobile.screenshotData)}`
                     : undefined;
                   const dDataUri = data.desktop?.screenshotData
-                    ? `data:image/png;base64,${cleanBase64(data.desktop.screenshotData)}`
+                    ? `data:image/jpeg;base64,${cleanBase64(data.desktop.screenshotData)}`
                     : undefined;
 
                   const baseReportUrl = resolveAnalysisBaseUrl(

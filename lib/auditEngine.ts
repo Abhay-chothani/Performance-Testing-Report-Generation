@@ -448,15 +448,24 @@ const backgroundUploadQueue: Array<{
   run: () => Promise<void>;
   cancel: () => void;
 }> = [];
+const backgroundCaptureQueue: Array<{
+  run: () => Promise<void>;
+  cancel: () => void;
+}> = [];
 const activeUploadControllers = new Set<AbortController>();
 let activeUploadCount = 0;
+let isCaptureRunning = false;
 
 /**
- * Immediately cancels all pending and in-flight background screenshot uploads.
+ * Immediately cancels all pending and in-flight background screenshot captures & uploads.
  */
 export function cancelAllBackgroundUploads(): void {
   while (backgroundUploadQueue.length > 0) {
     const queued = backgroundUploadQueue.shift();
+    queued?.cancel();
+  }
+  while (backgroundCaptureQueue.length > 0) {
+    const queued = backgroundCaptureQueue.shift();
     queued?.cancel();
   }
   activeUploadControllers.forEach((ctrl) => {
@@ -467,6 +476,153 @@ export function cancelAllBackgroundUploads(): void {
     }
   });
   activeUploadControllers.clear();
+}
+
+function drainBackgroundCaptureQueue(): void {
+  if (isCaptureRunning || backgroundCaptureQueue.length === 0) return;
+  const job = backgroundCaptureQueue.shift();
+  if (!job) return;
+  isCaptureRunning = true;
+  void job.run().finally(() => {
+    setTimeout(() => {
+      isCaptureRunning = false;
+      drainBackgroundCaptureQueue();
+    }, 2000);
+  });
+}
+
+export interface RecoveredScreenshots {
+  cancelled?: boolean;
+  analysisBaseUrl?: string;
+  mobileDataUri?: string;
+  desktopDataUri?: string;
+  mobileImgbbUrl?: string;
+  mobileDirectUrl?: string | null;
+  desktopImgbbUrl?: string;
+  desktopDirectUrl?: string | null;
+}
+
+/**
+ * Serialized 1-at-a-time recovery queue for rows whose initial audit fell back to the
+ * PageSpeed REST API (no screenshot), ensuring every row gets real full-page screenshots.
+ */
+export function enqueueMissingScreenshotCapture(
+  url: string,
+  signal?: AbortSignal
+): Promise<RecoveredScreenshots> {
+  if (signal?.aborted) {
+    return Promise.resolve({ cancelled: true });
+  }
+
+  return new Promise((resolve) => {
+    backgroundCaptureQueue.push({
+      cancel: () => resolve({ cancelled: true }),
+      run: async () => {
+        if (signal?.aborted) {
+          resolve({ cancelled: true });
+          return;
+        }
+
+        const timezone =
+          (typeof Intl !== 'undefined' && Intl.DateTimeFormat().resolvedOptions().timeZone) ||
+          'Asia/Kolkata';
+
+        for (let attempt = 0; attempt <= 2; attempt++) {
+          if (signal?.aborted) {
+            resolve({ cancelled: true });
+            return;
+          }
+
+          const ctrl = new AbortController();
+          activeUploadControllers.add(ctrl);
+          const onAbort = () => ctrl.abort('Capture cancelled');
+          signal?.addEventListener('abort', onAbort, { once: true });
+
+          try {
+            const res = await fetch('/api/pagespeed', {
+              method: 'POST',
+              cache: 'no-store',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                url,
+                strategy: 'both',
+                timezone,
+                concurrency: 1,
+                screenshotOnly: true,
+                deferScreenshotUpload: true,
+              }),
+              signal: ctrl.signal,
+            });
+
+            if (!res.ok) {
+              if (attempt < 2 && (res.status === 429 || res.status >= 500)) {
+                const ok = await sleepAbortable(6000 * (attempt + 1), signal);
+                if (!ok) {
+                  resolve({ cancelled: true });
+                  return;
+                }
+                continue;
+              }
+              resolve({});
+              return;
+            }
+
+            const data = await res.json();
+            const analysisBaseUrl = resolveAnalysisBaseUrl(
+              [data.analysisBaseUrl, data.reportUrl, data.desktop?.reportUrl, data.mobile?.reportUrl],
+              url
+            );
+            const mobileDataUri: string | undefined = data.mobile?.screenshotDataUri;
+            const desktopDataUri: string | undefined = data.desktop?.screenshotDataUri;
+
+            const [mUp, dUp] = await Promise.all([
+              mobileDataUri
+                ? enqueueBackgroundScreenshotUpload(url, 'Mobile', mobileDataUri, signal)
+                : Promise.resolve(null),
+              desktopDataUri
+                ? enqueueBackgroundScreenshotUpload(url, 'Desktop', desktopDataUri, signal)
+                : Promise.resolve(null),
+            ]);
+
+            if (signal?.aborted || mUp?.cancelled || dUp?.cancelled) {
+              resolve({ cancelled: true });
+              return;
+            }
+
+            resolve({
+              analysisBaseUrl,
+              mobileDataUri,
+              desktopDataUri,
+              mobileImgbbUrl: mUp?.imgbbUrl,
+              mobileDirectUrl: mUp?.directImageUrl,
+              desktopImgbbUrl: dUp?.imgbbUrl,
+              desktopDirectUrl: dUp?.directImageUrl,
+            });
+            return;
+          } catch {
+            if (signal?.aborted || ctrl.signal.aborted) {
+              resolve({ cancelled: true });
+              return;
+            }
+            if (attempt < 2) {
+              const ok = await sleepAbortable(6000 * (attempt + 1), signal);
+              if (!ok) {
+                resolve({ cancelled: true });
+                return;
+              }
+              continue;
+            }
+            resolve({});
+            return;
+          } finally {
+            signal?.removeEventListener('abort', onAbort);
+            activeUploadControllers.delete(ctrl);
+          }
+        }
+      },
+    });
+    drainBackgroundCaptureQueue();
+  });
 }
 
 /**

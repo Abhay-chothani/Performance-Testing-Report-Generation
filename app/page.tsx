@@ -23,7 +23,9 @@ import {
   cancelAllBackgroundUploads,
   DeviceAuditResult,
   enqueueBackgroundScreenshotUpload,
+  enqueueMissingScreenshotCapture,
 } from '@/lib/auditEngine';
+import { normalizeDeviceReportUrl } from '@/lib/reportUrl';
 import { derivePageName, resolveDisplayPageName } from '@/lib/pageName';
 import { History, ArrowLeft, Key, AlertTriangle, RotateCw, ExternalLink } from 'lucide-react';
 
@@ -398,6 +400,56 @@ export default function HomePage() {
             };
           })
         );
+
+        const missingM =
+          auditRes.mobile.status === 'completed' &&
+          !auditRes.mobile.imgbbUrl &&
+          !auditRes.mobile.screenshotDataUri;
+        const missingD =
+          auditRes.desktop.status === 'completed' &&
+          !auditRes.desktop.imgbbUrl &&
+          !auditRes.desktop.screenshotDataUri;
+
+        if ((missingM || missingD) && !controller.signal.aborted) {
+          void enqueueMissingScreenshotCapture(currentUrl, controller.signal).then((rec) => {
+            if (rec.cancelled || controller.signal.aborted || runId !== auditRunIdRef.current) return;
+            if (!rec.mobileImgbbUrl && !rec.desktopImgbbUrl) return;
+            setItems((prev) =>
+              prev.map((item) => {
+                if (item.id !== itemId) return item;
+                const nextBase = rec.analysisBaseUrl || item.analysisBaseUrl || item.reportUrl;
+                return {
+                  ...item,
+                  analysisBaseUrl: nextBase,
+                  reportUrl: nextBase,
+                  mobile: {
+                    ...item.mobile,
+                    reportUrl: nextBase
+                      ? normalizeDeviceReportUrl(nextBase, item.pageUrl, 'mobile')
+                      : item.mobile.reportUrl,
+                    screenshotUrl: item.mobile.screenshotUrl || rec.mobileImgbbUrl || null,
+                    imgbbUrl: item.mobile.imgbbUrl || rec.mobileImgbbUrl || null,
+                    directImageUrl: item.mobile.directImageUrl || rec.mobileDirectUrl || undefined,
+                    screenshotDataUri: item.mobile.screenshotDataUri || rec.mobileDataUri,
+                  },
+                  desktop: {
+                    ...item.desktop,
+                    reportUrl: nextBase
+                      ? normalizeDeviceReportUrl(nextBase, item.pageUrl, 'desktop')
+                      : item.desktop.reportUrl,
+                    screenshotUrl: item.desktop.screenshotUrl || rec.desktopImgbbUrl || null,
+                    imgbbUrl: item.desktop.imgbbUrl || rec.desktopImgbbUrl || null,
+                    directImageUrl: item.desktop.directImageUrl || rec.desktopDirectUrl || undefined,
+                    screenshotDataUri: item.desktop.screenshotDataUri || rec.desktopDataUri,
+                  },
+                };
+              })
+            );
+            if (viewingHistoricalReport?.id || activeSavedReportIdRef.current) {
+              pendingHistorySyncRef.current = true;
+            }
+          });
+        }
 
         return initialItems[idx];
       },

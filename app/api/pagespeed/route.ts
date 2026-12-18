@@ -266,6 +266,7 @@ export async function POST(req: NextRequest) {
       apiKey,
       timezone,
       concurrency,
+      screenshotOnly = false,
       useCachedReference = false,
       deferScreenshotUpload = false,
     } = body;
@@ -427,6 +428,14 @@ export async function POST(req: NextRequest) {
     } catch (liveErr) {
       if (req.signal?.aborted) {
         return NextResponse.json({ error: 'Audit cancelled' }, { status: 499, headers: NO_CACHE_HEADERS });
+      }
+      if (screenshotOnly) {
+        const msg = liveErr instanceof Error ? liveErr.message : 'Screenshot capture failed';
+        const isRl = msg.toLowerCase().includes('429') || msg.toLowerCase().includes('concurrent');
+        return NextResponse.json(
+          { error: msg, rateLimited: isRl },
+          { status: isRl ? 429 : 500, headers: NO_CACHE_HEADERS }
+        );
       }
       console.warn('[PageSpeed Route] Playwright live audit attempt failed, trying REST API fallback:', liveErr);
     }

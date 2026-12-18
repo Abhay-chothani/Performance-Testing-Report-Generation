@@ -443,7 +443,7 @@ export async function auditPageWithRetry(
   return buildUnifiedErrorPageResult(url, 'Timed out — click Re-run to retry');
 }
 
-const MAX_CONCURRENT_BACKGROUND_UPLOADS = 1;
+const MAX_CONCURRENT_BACKGROUND_UPLOADS = 4;
 const backgroundUploadQueue: Array<{
   run: () => Promise<void>;
   cancel: () => void;
@@ -575,29 +575,30 @@ export function enqueueMissingScreenshotCapture(
             const mobileDataUri: string | undefined = data.mobile?.screenshotDataUri;
             const desktopDataUri: string | undefined = data.desktop?.screenshotDataUri;
 
-            const [mUp, dUp] = await Promise.all([
+            // Start uploads in the 4-worker pool without holding the serialized Browserless capture slot
+            const uploadBoth = Promise.all([
               mobileDataUri
                 ? enqueueBackgroundScreenshotUpload(url, 'Mobile', mobileDataUri, signal)
                 : Promise.resolve(null),
               desktopDataUri
                 ? enqueueBackgroundScreenshotUpload(url, 'Desktop', desktopDataUri, signal)
                 : Promise.resolve(null),
-            ]);
-
-            if (signal?.aborted || mUp?.cancelled || dUp?.cancelled) {
-              resolve({ cancelled: true });
-              return;
-            }
-
-            resolve({
-              analysisBaseUrl,
-              mobileDataUri,
-              desktopDataUri,
-              mobileImgbbUrl: mUp?.imgbbUrl,
-              mobileDirectUrl: mUp?.directImageUrl,
-              desktopImgbbUrl: dUp?.imgbbUrl,
-              desktopDirectUrl: dUp?.directImageUrl,
+            ]).then(([mUp, dUp]) => {
+              if (signal?.aborted || mUp?.cancelled || dUp?.cancelled) {
+                resolve({ cancelled: true });
+                return;
+              }
+              resolve({
+                analysisBaseUrl,
+                mobileDataUri,
+                desktopDataUri,
+                mobileImgbbUrl: mUp?.imgbbUrl,
+                mobileDirectUrl: mUp?.directImageUrl,
+                desktopImgbbUrl: dUp?.imgbbUrl,
+                desktopDirectUrl: dUp?.directImageUrl,
+              });
             });
+            void uploadBoth;
             return;
           } catch {
             if (signal?.aborted || ctrl.signal.aborted) {
@@ -673,7 +674,7 @@ function drainBackgroundUploadQueue(): void {
       setTimeout(() => {
         activeUploadCount = Math.max(0, activeUploadCount - 1);
         drainBackgroundUploadQueue();
-      }, 500);
+      }, 150);
     });
   }
 }

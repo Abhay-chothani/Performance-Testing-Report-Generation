@@ -35,6 +35,7 @@ export interface ImgbbUploadResult {
 }
 
 const DEFAULT_FREEIMAGE_API_KEY = '6d207e02198a847aa98d0a2a901485a5';
+let imgbbCooldownUntil = 0;
 
 async function uploadBase64ToFreeimage(
   rawBase64: string,
@@ -42,7 +43,7 @@ async function uploadBase64ToFreeimage(
 ): Promise<ImgbbUploadResult> {
   const apiKey = process.env.FREEIMAGE_API_KEY || DEFAULT_FREEIMAGE_API_KEY;
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort('Freeimage upload timed out'), 45000);
+  const timeoutId = setTimeout(() => controller.abort('Freeimage upload timed out'), 20000);
 
   try {
     const form = new URLSearchParams();
@@ -116,16 +117,21 @@ export async function uploadBase64ToImgbb(
     };
   }
 
-  const MAX_RETRIES = 2;
-  const RETRY_DELAY_MS = 2500;
+  const MAX_RETRIES = 1;
+  const RETRY_DELAY_MS = 1000;
   let lastImgbbError = 'ImgBB upload failed';
+
+  if (Date.now() < imgbbCooldownUntil) {
+    const fastFallback = await uploadBase64ToFreeimage(rawBase64, name);
+    if (fastFallback.success) return fastFallback;
+  }
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     const controller = new AbortController();
     let timeoutId: NodeJS.Timeout | number | undefined;
 
     try {
-      timeoutId = setTimeout(() => controller.abort('ImgBB upload timed out after 30s'), 30000);
+      timeoutId = setTimeout(() => controller.abort('ImgBB upload timed out after 15s'), 15000);
 
       const form = new URLSearchParams();
       form.append('key', apiKey);
@@ -173,6 +179,7 @@ export async function uploadBase64ToImgbb(
         lowerErr.includes('forbidden');
 
       if (isPermanentAuthOrBan) {
+        imgbbCooldownUntil = Date.now() + 60_000;
         console.warn(`[ImgBB] Upload rejected (${response.status}) for ${name}: ${lastImgbbError}. Trying Freeimage fallback...`);
         break;
       }
@@ -185,11 +192,13 @@ export async function uploadBase64ToImgbb(
         lowerErr.includes('internal upload error');
       if (isTransient && attempt < MAX_RETRIES) {
         const delay = RETRY_DELAY_MS * (attempt + 1);
-        console.warn(`[ImgBB] Transient error (${response.status}: ${lastImgbbError}) for ${name}. Retrying in ${delay}ms...`);
         await new Promise((r) => setTimeout(r, delay));
         continue;
       }
 
+      if (isTransient) {
+        imgbbCooldownUntil = Date.now() + 60_000;
+      }
       break;
     } catch (err: unknown) {
       lastImgbbError = err instanceof Error ? err.message : 'Unknown network error';

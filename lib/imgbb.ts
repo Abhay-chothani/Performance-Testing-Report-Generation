@@ -34,10 +34,69 @@ export interface ImgbbUploadResult {
   error?: string;
 }
 
+const DEFAULT_FREEIMAGE_API_KEY = '6d207e02198a847aa98d0a2a901485a5';
+
+async function uploadBase64ToFreeimage(
+  rawBase64: string,
+  name: string
+): Promise<ImgbbUploadResult> {
+  const apiKey = process.env.FREEIMAGE_API_KEY || DEFAULT_FREEIMAGE_API_KEY;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort('Freeimage upload timed out'), 45000);
+
+  try {
+    const form = new URLSearchParams();
+    form.append('key', apiKey);
+    form.append('action', 'upload');
+    form.append('source', rawBase64);
+    form.append('format', 'json');
+    form.append('title', name);
+
+    const res = await fetch('https://freeimage.host/api/1/upload', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/133.0.0.0 Safari/537.36',
+      },
+      body: form.toString(),
+      signal: controller.signal,
+    });
+
+    const json = await res.json();
+    if (json && json.status_code === 200 && json.image) {
+      const directUrl = json.image.url || json.image.display_url;
+      const viewerUrl = json.image.url_viewer || directUrl;
+      if (directUrl && String(directUrl).startsWith('http')) {
+        return {
+          success: true,
+          url: directUrl,
+          urlViewer: viewerUrl,
+        };
+      }
+    }
+
+    return {
+      success: false,
+      url: 'Upload failed',
+      urlViewer: 'Upload failed',
+      error: json?.error?.message || `Freeimage upload failed (${res.status})`,
+    };
+  } catch (err: unknown) {
+    return {
+      success: false,
+      url: 'Upload failed',
+      urlViewer: 'Upload failed',
+      error: err instanceof Error ? err.message : 'Freeimage upload failed',
+    };
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
 /**
- * Uploads a base64 image or Buffer to ImgBB and returns the ibb.co viewer URL.
- * Real POST Request to ImgBB API (https://api.imgbb.com/1/upload / https://imgbb.com):
- * Never generates fake or random ibb.co URLs.
+ * Uploads a base64 image to ImgBB and returns the ibb.co viewer/direct URLs.
+ * Automatically falls back to Freeimage.host if ImgBB rejects or times out.
  */
 export async function uploadBase64ToImgbb(
   base64Image: string,
@@ -57,36 +116,32 @@ export async function uploadBase64ToImgbb(
     };
   }
 
-  const MAX_RETRIES = 3;
-  const RETRY_DELAY_MS = 2000;
+  const MAX_RETRIES = 1;
+  const RETRY_DELAY_MS = 1500;
+  let lastImgbbError = 'ImgBB upload failed';
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
     const controller = new AbortController();
     let timeoutId: NodeJS.Timeout | number | undefined;
 
     try {
-      timeoutId = setTimeout(() => controller.abort('ImgBB upload timed out after 90s'), 90000);
+      timeoutId = setTimeout(() => controller.abort('ImgBB upload timed out after 30s'), 30000);
 
-      const multipart = new FormData();
-      multipart.append('key', apiKey);
-      multipart.append('image', rawBase64);
-      multipart.append('name', name);
+      const form = new URLSearchParams();
+      form.append('key', apiKey);
+      form.append('image', rawBase64);
+      form.append('name', name);
 
-      // Attempt the official ImgBB API endpoint first; also support https://imgbb.com if mocked
-      let response: Response;
-      try {
-        response = await fetch('https://api.imgbb.com/1/upload', {
-          method: 'POST',
-          body: multipart,
-          signal: controller.signal,
-        });
-      } catch (endpointErr) {
-        response = await fetch('https://imgbb.com', {
-          method: 'POST',
-          body: multipart,
-          signal: controller.signal,
-        });
-      }
+      const response = await fetch('https://api.imgbb.com/1/upload', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'application/json',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/133.0.0.0 Safari/537.36',
+        },
+        body: form.toString(),
+        signal: controller.signal,
+      });
 
       if (timeoutId) {
         clearTimeout(timeoutId);
@@ -105,19 +160,14 @@ export async function uploadBase64ToImgbb(
         };
       }
 
-      // Fail fast on auth/forbidden/bad-request errors (e.g. code 103) without retrying
+      lastImgbbError =
+        imgbbJson?.error?.message ||
+        (typeof imgbbJson?.error === 'string' ? imgbbJson.error : JSON.stringify(imgbbJson?.error)) ||
+        `ImgBB upload rejected with HTTP ${response.status}`;
+
       if (response.status === 400 || response.status === 401 || response.status === 403) {
-        const errorMsg =
-          imgbbJson?.error?.message ||
-          (typeof imgbbJson?.error === 'string' ? imgbbJson.error : JSON.stringify(imgbbJson?.error)) ||
-          `ImgBB upload rejected with HTTP ${response.status}`;
-        console.warn(`[ImgBB] Upload rejected (${response.status}) for ${name}: ${errorMsg}`);
-        return {
-          success: false,
-          url: 'Upload failed',
-          urlViewer: 'Upload failed',
-          error: errorMsg,
-        };
+        console.warn(`[ImgBB] Upload rejected (${response.status}) for ${name}: ${lastImgbbError}. Trying Freeimage fallback...`);
+        break;
       }
 
       const isTransient =
@@ -125,38 +175,17 @@ export async function uploadBase64ToImgbb(
         response.status >= 500 ||
         (imgbbJson?.error?.message && imgbbJson.error.message.toLowerCase().includes('limit'));
       if (isTransient && attempt < MAX_RETRIES) {
-        const delay = RETRY_DELAY_MS * Math.pow(2, attempt);
-        console.warn(`[ImgBB] Transient error (${response.status}) for ${name}. Waiting ${delay}ms before retry ${attempt + 1}/${MAX_RETRIES}...`);
-        await new Promise((r) => setTimeout(r, delay));
-        continue;
-      }
-
-      // If imgbbJson.success is false, log the exact imgbbJson.error message to the server console
-      console.error(`[ImgBB Error] Upload failed for ${name}:`, imgbbJson?.error);
-      const errorMsg = imgbbJson?.error?.message || (typeof imgbbJson?.error === 'string' ? imgbbJson.error : JSON.stringify(imgbbJson?.error)) || `ImgBB upload failed with HTTP ${response.status}`;
-
-      return {
-        success: false,
-        url: 'Upload failed',
-        urlViewer: 'Upload failed',
-        error: errorMsg,
-      };
-    } catch (err: unknown) {
-      const isAbortOrTimeout = err instanceof Error && (err.name === 'AbortError' || err.message.toLowerCase().includes('timeout') || err.message.toLowerCase().includes('aborted'));
-      if (isAbortOrTimeout && attempt < MAX_RETRIES) {
-        console.warn(`[ImgBB] Timeout hit for ${name}. Waiting ${RETRY_DELAY_MS}ms before retry ${attempt + 1}/${MAX_RETRIES}...`);
         await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
         continue;
       }
 
-      const msg = err instanceof Error ? err.message : 'Unknown network error';
-      console.error(`[ImgBB Error] Request failed for ${name}:`, msg);
-      return {
-        success: false,
-        url: 'Upload failed',
-        urlViewer: 'Upload failed',
-        error: msg,
-      };
+      break;
+    } catch (err: unknown) {
+      lastImgbbError = err instanceof Error ? err.message : 'Unknown network error';
+      if (attempt < MAX_RETRIES) {
+        await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+        continue;
+      }
     } finally {
       if (timeoutId) {
         clearTimeout(timeoutId);
@@ -164,11 +193,16 @@ export async function uploadBase64ToImgbb(
     }
   }
 
+  const fallbackRes = await uploadBase64ToFreeimage(rawBase64, name);
+  if (fallbackRes.success) {
+    return fallbackRes;
+  }
+
   return {
     success: false,
     url: 'Upload failed',
     urlViewer: 'Upload failed',
-    error: 'Max retries exceeded',
+    error: `${lastImgbbError}; fallback failed: ${fallbackRes.error || 'unknown error'}`,
   };
 }
 

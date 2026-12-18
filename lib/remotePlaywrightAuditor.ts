@@ -10,7 +10,13 @@ export function getRemoteBrowserEndpoint(): string | null {
 
   const token = (process.env.BROWSERLESS_TOKEN || '').trim();
   if (token) {
-    return `wss://production-sfo.browserless.io?token=${encodeURIComponent(token)}`;
+    const launch = encodeURIComponent(
+      JSON.stringify({
+        args: ['--window-size=1440,900', '--force-device-scale-factor=1'],
+        defaultViewport: { width: 1440, height: 900 },
+      })
+    );
+    return `wss://production-sfo.browserless.io?token=${encodeURIComponent(token)}&launch=${launch}`;
   }
 
   return null;
@@ -159,6 +165,51 @@ async function prepareCleanReportView(page: Page): Promise<void> {
   await new Promise((r) => setTimeout(r, 800));
 }
 
+/**
+ * Captures the full scrollable width & height of the page via CDP `Page.captureScreenshot`
+ * with explicit `Emulation.setDeviceMetricsOverride` and `clip` so Browserless never clips at 800px.
+ */
+async function captureFullPagePng(page: Page): Promise<Buffer> {
+  const dims = await page.evaluate(() => ({
+    width: Math.min(
+      1920,
+      Math.max(1440, document.documentElement.scrollWidth || 0, document.body?.scrollWidth || 0)
+    ),
+    height: Math.min(
+      16384,
+      Math.max(900, document.documentElement.scrollHeight || 0, document.body?.scrollHeight || 0)
+    ),
+  }));
+
+  try {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Emulation.setDeviceMetricsOverride', {
+      width: dims.width,
+      height: dims.height,
+      deviceScaleFactor: 1,
+      mobile: false,
+    });
+    await new Promise((r) => setTimeout(r, 300));
+    const { data } = await cdp.send('Page.captureScreenshot', {
+      format: 'png',
+      captureBeyondViewport: true,
+      fromSurface: true,
+      clip: {
+        x: 0,
+        y: 0,
+        width: dims.width,
+        height: dims.height,
+        scale: 1,
+      },
+    });
+    await cdp.detach().catch(() => undefined);
+    return Buffer.from(data, 'base64');
+  } catch {
+    await page.setViewportSize({ width: dims.width, height: 900 });
+    return await page.screenshot({ type: 'png', fullPage: true });
+  }
+}
+
 async function extractScoresAndTbt(page: Page) {
   const scores = await page.evaluate(() => {
     const gauges = Array.from(document.querySelectorAll('.lh-gauge__percentage'));
@@ -278,7 +329,7 @@ export async function runRemotePlaywrightAudit(
       }
 
       mobileScores = await extractScoresAndTbt(page);
-      const mBuf = await page.screenshot({ type: 'png', fullPage: true });
+      const mBuf = await captureFullPagePng(page);
       if (!mBuf || mBuf.length < 10000) {
         throw new Error('Mobile full-page screenshot was empty or unexpectedly small');
       }
@@ -323,7 +374,7 @@ export async function runRemotePlaywrightAudit(
       }
 
       desktopScores = await extractScoresAndTbt(page);
-      const dBuf = await page.screenshot({ type: 'png', fullPage: true });
+      const dBuf = await captureFullPagePng(page);
       if (!dBuf || dBuf.length < 10000) {
         throw new Error('Desktop full-page screenshot was empty or unexpectedly small');
       }

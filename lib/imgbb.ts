@@ -116,8 +116,8 @@ export async function uploadBase64ToImgbb(
     };
   }
 
-  const MAX_RETRIES = 1;
-  const RETRY_DELAY_MS = 1500;
+  const MAX_RETRIES = 2;
+  const RETRY_DELAY_MS = 2500;
   let lastImgbbError = 'ImgBB upload failed';
 
   for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
@@ -165,17 +165,28 @@ export async function uploadBase64ToImgbb(
         (typeof imgbbJson?.error === 'string' ? imgbbJson.error : JSON.stringify(imgbbJson?.error)) ||
         `ImgBB upload rejected with HTTP ${response.status}`;
 
-      if (response.status === 400 || response.status === 401 || response.status === 403) {
+      const lowerErr = lastImgbbError.toLowerCase();
+      const isPermanentAuthOrBan =
+        response.status === 401 ||
+        response.status === 403 ||
+        lowerErr.includes('invalid api') ||
+        lowerErr.includes('forbidden');
+
+      if (isPermanentAuthOrBan) {
         console.warn(`[ImgBB] Upload rejected (${response.status}) for ${name}: ${lastImgbbError}. Trying Freeimage fallback...`);
         break;
       }
 
       const isTransient =
+        response.status === 400 ||
         response.status === 429 ||
         response.status >= 500 ||
-        (imgbbJson?.error?.message && imgbbJson.error.message.toLowerCase().includes('limit'));
+        lowerErr.includes('limit') ||
+        lowerErr.includes('internal upload error');
       if (isTransient && attempt < MAX_RETRIES) {
-        await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
+        const delay = RETRY_DELAY_MS * (attempt + 1);
+        console.warn(`[ImgBB] Transient error (${response.status}: ${lastImgbbError}) for ${name}. Retrying in ${delay}ms...`);
+        await new Promise((r) => setTimeout(r, delay));
         continue;
       }
 

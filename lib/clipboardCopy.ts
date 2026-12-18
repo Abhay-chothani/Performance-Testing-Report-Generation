@@ -35,7 +35,7 @@ export async function copyForGoogleSheets(
     <tr><td style="${headerBg}">Site URL</td><td style="${metaBg}"><a href="${metadata.siteUrl}">${metadata.siteUrl || ''}</a></td></tr>
     <tr><td style="${headerBg}">Environment</td><td style="${metaBg}">${metadata.environment || 'Live'}</td></tr>
     <tr><td style="${headerBg}">Created By</td><td style="${metaBg}">${metadata.createdBy || ''}</td></tr>
-    <tr><td style="${headerBg}">Created Date</td><td style="${metaBg}">${metadata.createdDate || ''}</td></tr>
+    <tr><td style="${headerBg}">Created Date</td><td style="${metaBg}">${metadata.createdDate || new Date().toISOString().split('T')[0]}</td></tr>
     <tr><td colspan="12" style="height: 18px;"></td></tr>
   `;
 
@@ -105,7 +105,7 @@ export async function copyForGoogleSheets(
     `Site URL\t${metadata.siteUrl || ''}`,
     `Environment\t${metadata.environment || 'Live'}`,
     `Created By\t${metadata.createdBy || ''}`,
-    `Created Date\t${metadata.createdDate || ''}`,
+    `Created Date\t${metadata.createdDate || new Date().toISOString().split('T')[0]}`,
     '',
     [
       'Sr. No.',

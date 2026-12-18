@@ -5,7 +5,7 @@ export const DEFAULT_METADATA: ReportMetadata = {
   siteUrl: 'https://www.girirajdigital.com/',
   environment: 'Live',
   createdBy: 'Abhay Chothani',
-  createdDate: '2026-11-02',
+  createdDate: new Date().toISOString().split('T')[0],
 };
 
 export const DEMO_URLS: string[] = [

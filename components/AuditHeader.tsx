@@ -136,7 +136,7 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3 mb-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 mb-3">
                 {/* Site Name */}
                 <div>
                   <label className="flex items-center gap-1.5 text-xs text-slate-400 mb-1">
@@ -189,19 +189,6 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
                     value={metadata.createdBy}
                     onChange={(e) => updateField('createdBy', e.target.value)}
                     placeholder="e.g. Abhay Chothani"
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-base sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-
-                {/* Created Date */}
-                <div>
-                  <label className="flex items-center gap-1.5 text-xs text-slate-400 mb-1">
-                    <Calendar className="w-3.5 h-3.5 text-slate-500" /> Created Date
-                  </label>
-                  <input
-                    type="date"
-                    value={metadata.createdDate}
-                    onChange={(e) => updateField('createdDate', e.target.value)}
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-base sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
                   />
                 </div>

@@ -45,6 +45,7 @@ function clearAutoFailureComment(
 export default function HomePage() {
   const [metadata, setMetadata] = useState<ReportMetadata>(DEFAULT_METADATA);
   const [apiKey, setApiKey] = useState<string>('');
+  const [hasServerApiKey, setHasServerApiKey] = useState<boolean>(false);
   const [urlsText, setUrlsText] = useState<string>('https://www.girirajdigital.com/');
   const [concurrency, setConcurrency] = useState<number>(2); // Default: 2 Parallel (Recommended)
   const [items, setItems] = useState<PageAuditItem[]>([]);
@@ -52,7 +53,7 @@ export default function HomePage() {
   const [filterScore, setFilterScore] = useState<'all' | 'needs-work' | 'critical'>('all');
   const [rateLimitBanner, setRateLimitBanner] = useState<string | null>(null);
 
-  // Persist Google PageSpeed API key in localStorage
+  // Persist Google PageSpeed API key in localStorage & check server-side key status
   useEffect(() => {
     try {
       const savedKey = window.localStorage.getItem('gd_pagespeed_api_key');
@@ -60,6 +61,15 @@ export default function HomePage() {
     } catch {
       // ignore storage errors
     }
+
+    fetch('/api/config/status')
+      .then((res) => res.json())
+      .then((data) => {
+        if (typeof data?.hasPageSpeedApiKey === 'boolean') {
+          setHasServerApiKey(data.hasPageSpeedApiKey);
+        }
+      })
+      .catch(() => undefined);
   }, []);
 
   const handleApiKeyChange = (newKey: string) => {
@@ -704,6 +714,7 @@ export default function HomePage() {
         onMetadataChange={setMetadata}
         apiKey={apiKey}
         onApiKeyChange={handleApiKeyChange}
+        hasServerApiKey={hasServerApiKey}
         onOpenSchedule={() => setIsScheduleModalOpen(true)}
         onOpenHistory={() => setIsHistoryModalOpen(true)}
         historyCount={historyCount}

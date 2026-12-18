@@ -9,6 +9,7 @@ interface AuditHeaderProps {
   onMetadataChange: (newMeta: ReportMetadata) => void;
   apiKey: string;
   onApiKeyChange: (key: string) => void;
+  hasServerApiKey?: boolean;
   onOpenSchedule?: () => void;
   onOpenHistory?: () => void;
   historyCount?: number;
@@ -19,6 +20,7 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
   onMetadataChange,
   apiKey,
   onApiKeyChange,
+  hasServerApiKey = false,
   onOpenSchedule,
   onOpenHistory,
   historyCount = 0,
@@ -106,6 +108,10 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
               {apiKey.trim() ? (
                 <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
                   Key Set
+                </span>
+              ) : hasServerApiKey ? (
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
+                  Server Key Active
                 </span>
               ) : (
                 <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
@@ -211,20 +217,30 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
                     type="password"
                     value={apiKey}
                     onChange={(e) => onApiKeyChange(e.target.value)}
-                    placeholder="Optional: Enter Google API key for higher rate limits (works without key)"
+                    placeholder={
+                      hasServerApiKey
+                        ? 'Server environment key active (enter a key here only to override it)'
+                        : 'Optional: Enter Google API key for higher rate limits (works without key)'
+                    }
                     className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-base sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 font-mono"
                   />
                 </div>
                 <div className="text-[11px] text-slate-400 self-start sm:self-end">
-                  🛡️ Without a key, Google enforces a strict shared IP quota (429).{' '}
-                  <a
-                    href="https://developers.google.com/speed/docs/insights/v5/get-started"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-emerald-400 hover:underline font-medium"
-                  >
-                    Get free API key (25,000/day) ↗
-                  </a>
+                  {hasServerApiKey && !apiKey.trim() ? (
+                    <span>✅ Server-configured Google PageSpeed API Key is active for all audits.</span>
+                  ) : (
+                    <>
+                      🛡️ Without a key, Google enforces a strict shared IP quota (429).{' '}
+                      <a
+                        href="https://developers.google.com/speed/docs/insights/v5/get-started"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-emerald-400 hover:underline font-medium"
+                      >
+                        Get free API key (25,000/day) ↗
+                      </a>
+                    </>
+                  )}
                 </div>
               </div>
             </div>

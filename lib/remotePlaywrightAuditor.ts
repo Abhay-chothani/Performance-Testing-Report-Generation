@@ -27,7 +27,7 @@ async function waitForScoresAndThumbnail(
   tabSelector: string | null,
   rateLimitedRef: { hit: boolean }
 ): Promise<boolean> {
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 35; i++) {
     if (rateLimitedRef.hit) {
       throw Object.assign(new Error('pagespeed.web.dev returned 429 rate limit'), {
         rateLimited: true,
@@ -326,7 +326,7 @@ export async function runRemotePlaywrightAudit(
         ? `https://pagespeed.web.dev/analysis?url=${encoded}`
         : `https://pagespeed.web.dev/analysis?url=${encoded}&form_factor=${strategy}`;
 
-    await page.goto(initUrl, { waitUntil: 'commit', timeout: 60000 });
+    await page.goto(initUrl, { waitUntil: 'commit', timeout: 35000 });
 
     let mobileUrl = '';
     let mobileScores = { performance: 0, accessibility: 0, bestPractices: 0, seo: 0, totalBlockingTime: 0 };
@@ -369,7 +369,7 @@ export async function runRemotePlaywrightAudit(
           const nextUrl = curr.includes('form_factor=')
             ? curr.replace(/form_factor=(mobile|desktop)/i, 'form_factor=desktop')
             : `${curr}${curr.includes('?') ? '&' : '?'}form_factor=desktop`;
-          await page.goto(nextUrl, { waitUntil: 'commit', timeout: 60000 });
+          await page.goto(nextUrl, { waitUntil: 'commit', timeout: 35000 });
           dReady = await waitForScoresAndThumbnail(page, '#desktop_tab', rateLimitedRef);
         }
         if (!dReady) {

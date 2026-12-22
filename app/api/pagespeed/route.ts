@@ -356,6 +356,7 @@ export async function POST(req: NextRequest) {
 
     // 2. PRIMARY: Real pagespeed.web.dev Live Audit via Headless Chromium (local & remote)
     // Skipped when caller retries after a Vercel gateway timeout (HTTP 504/502/503) so fast REST scores succeed.
+    let playwrightFallbackReason: string | undefined;
     if (!skipPlaywright || screenshotOnly) {
     try {
       const liveResult = await runPlaywrightLiveAudit(parsedUrl, strategy, {
@@ -440,8 +441,11 @@ export async function POST(req: NextRequest) {
           { status: isRl ? 429 : 500, headers: NO_CACHE_HEADERS }
         );
       }
-      console.warn('[PageSpeed Route] Playwright live audit attempt failed, trying REST API fallback:', liveErr);
+      playwrightFallbackReason = liveErr instanceof Error ? liveErr.message : 'Playwright live audit failed';
+      console.warn('[PageSpeed Route] Playwright live audit attempt failed, trying REST API fallback:', playwrightFallbackReason);
     }
+    } else {
+      playwrightFallbackReason = 'Skipped Playwright after gateway timeout (fast REST fallback)';
     }
 
     // 3. Official Google PageSpeed Insights REST API (Vercel & fallback)
@@ -455,6 +459,7 @@ export async function POST(req: NextRequest) {
         url: parsedUrl,
         analysisBaseUrl: baseReportUrl,
         reportUrl: baseReportUrl,
+        ...(playwrightFallbackReason ? { playwrightFallbackReason } : {}),
       };
       let hasData = false;
 

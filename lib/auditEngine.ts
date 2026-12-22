@@ -536,6 +536,7 @@ function drainBackgroundCaptureQueue(): void {
 
 export interface RecoveredScreenshots {
   cancelled?: boolean;
+  error?: string;
   analysisBaseUrl?: string;
   mobileDataUri?: string;
   desktopDataUri?: string;
@@ -606,7 +607,13 @@ export function enqueueMissingScreenshotCapture(
                 }
                 continue;
               }
-              resolve({});
+              const errBody = await res.json().catch(() => ({}));
+              const reason =
+                typeof errBody?.error === 'string' && errBody.error.trim()
+                  ? errBody.error.trim()
+                  : `HTTP ${res.status}`;
+              console.warn(`[ScreenshotRecovery] Failed for ${url}: ${reason}`);
+              resolve({ error: reason });
               return;
             }
 
@@ -645,7 +652,7 @@ export function enqueueMissingScreenshotCapture(
             });
             void uploadBoth;
             return;
-          } catch {
+          } catch (err: unknown) {
             if (signal?.aborted || ctrl.signal.aborted) {
               resolve({ cancelled: true });
               return;
@@ -658,7 +665,9 @@ export function enqueueMissingScreenshotCapture(
               }
               continue;
             }
-            resolve({});
+            const reason = err instanceof Error ? err.message : 'Screenshot capture failed';
+            console.warn(`[ScreenshotRecovery] Exception for ${url}: ${reason}`);
+            resolve({ error: reason });
             return;
           } finally {
             signal?.removeEventListener('abort', onAbort);

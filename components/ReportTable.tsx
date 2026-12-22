@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { PageAuditItem, ScreenType } from '@/lib/types';
 import { getItemDeviceReportUrl } from '@/lib/reportUrl';
 import { resolveDisplayPageName } from '@/lib/pageName';
-import { ExternalLink, Image as ImageIcon, RotateCw, Edit3, Check, Copy, Smartphone, Monitor } from 'lucide-react';
+import { ExternalLink, Image as ImageIcon, RotateCw, Edit3, Check, Copy, Smartphone, Monitor, MessageSquare } from 'lucide-react';
 import { ScreenshotModal } from './ScreenshotModal';
 import { useToast } from './ToastProvider';
 
@@ -243,21 +243,48 @@ export const ReportTable: React.FC<ReportTableProps> = ({
   }
 
   const renderCardMetric = (label: string, value: number | null, isLoading: boolean) => {
-    const isEmptyOrLoading = isLoading || value === null || value === undefined;
-    const boxStyle = isEmptyOrLoading
+    const isEmpty = value === null || value === undefined;
+    const isYellow = !isLoading && !isEmpty && value >= 50 && value < 90;
+    const boxStyle = isLoading
+      ? 'bg-slate-200/80 border border-slate-200/60 animate-pulse'
+      : isEmpty
       ? 'bg-slate-50 text-slate-400 font-normal border border-slate-200'
-      : getScoreCellStyle(value, false);
+      : `${getScoreCellStyle(value, false)} shadow-sm${isYellow ? ' border border-amber-300/80' : ''}`;
 
     return (
       <div className="flex flex-col items-center gap-1 min-w-0">
-        <span className="text-[10px] font-bold uppercase tracking-wide text-slate-500 truncate w-full text-center">
+        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 truncate w-full text-center">
           {label}
         </span>
-        <div className={`w-full h-9 rounded-lg flex items-center justify-center text-xs sm:text-sm ${boxStyle}`}>
-          {isLoading ? '...' : value !== null && value !== undefined ? `${value}` : '-'}
+        <div
+          className={`w-full h-10 rounded-xl flex items-center justify-center text-sm font-extrabold tabular-nums transition-all ${boxStyle}`}
+        >
+          {isLoading ? (
+            <span className="sr-only">Loading {label}</span>
+          ) : !isEmpty ? (
+            `${value}`
+          ) : (
+            '-'
+          )}
         </div>
       </div>
     );
+  };
+
+  const getTbtBadgeClass = (tbt: number | null | undefined, isLoading: boolean) => {
+    if (isLoading) {
+      return 'bg-slate-200/80 border-slate-200/60 text-transparent animate-pulse min-w-[68px]';
+    }
+    if (tbt === null || tbt === undefined) {
+      return 'bg-white border-slate-200 text-slate-500';
+    }
+    if (tbt <= 200) {
+      return 'bg-emerald-50 border-emerald-200 text-emerald-800';
+    }
+    if (tbt <= 600) {
+      return 'bg-amber-50 border-amber-200 text-amber-800';
+    }
+    return 'bg-rose-50 border-rose-200 text-rose-800';
   };
 
   const renderCardDevicePanel = (
@@ -278,29 +305,40 @@ export const ReportTable: React.FC<ReportTableProps> = ({
 
     return (
       <div
-        className={`rounded-xl border p-3 space-y-2.5 ${
+        className={`rounded-xl border p-3.5 space-y-3 shadow-sm ${
           isMobile
-            ? 'bg-blue-50/40 border-blue-200/80'
-            : 'bg-purple-50/40 border-purple-200/80'
+            ? 'bg-gradient-to-b from-blue-50/70 to-white border-blue-200/80'
+            : 'bg-gradient-to-b from-purple-50/70 to-white border-purple-200/80'
         }`}
       >
-        {/* Device Header + TBT */}
+        {/* Device Header + Color-Coded TBT Pill */}
         <div className="flex items-center justify-between gap-2">
           <span
-            className={`inline-flex items-center gap-1.5 text-xs font-bold ${
+            className={`inline-flex items-center gap-1.5 text-xs font-extrabold tracking-tight ${
               isMobile ? 'text-blue-700' : 'text-purple-700'
             }`}
           >
             {isMobile ? <Smartphone className="w-3.5 h-3.5" /> : <Monitor className="w-3.5 h-3.5" />}
             <span>{screenType}</span>
+            {isRunning && (
+              <span
+                className={`inline-block w-2 h-2 rounded-full animate-pulse ${
+                  isMobile ? 'bg-blue-500' : 'bg-purple-500'
+                }`}
+                aria-hidden="true"
+              />
+            )}
           </span>
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[11px] font-mono text-slate-700">
-            <span className="text-slate-400">TBT:</span>
-            <strong className="text-slate-900">
-              {isRunning
-                ? '...'
-                : metrics.totalBlockingTime !== null && metrics.totalBlockingTime !== undefined
-                ? `${metrics.totalBlockingTime} ms`
+          <span
+            className={`inline-flex items-center justify-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-mono tabular-nums ${getTbtBadgeClass(
+              metrics.totalBlockingTime,
+              isRunning
+            )}`}
+          >
+            <span className={isRunning ? 'opacity-0' : 'opacity-70'}>TBT:</span>
+            <strong className={isRunning ? 'opacity-0' : 'font-bold'}>
+              {metrics.totalBlockingTime !== null && metrics.totalBlockingTime !== undefined
+                ? `${metrics.totalBlockingTime}ms`
                 : '-'}
             </strong>
           </span>
@@ -315,20 +353,26 @@ export const ReportTable: React.FC<ReportTableProps> = ({
         </div>
 
         {/* Screenshot & Report Link Actions */}
-        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+        <div
+          className={
+            isCompleted && reportUrl && screenshotUrl && screenshotUrl !== 'Upload failed'
+              ? 'grid grid-cols-3 gap-1.5 pt-0.5'
+              : 'flex flex-wrap items-center gap-1.5 pt-0.5'
+          }
+        >
           {screenshotUrl && isCompleted ? (
             screenshotUrl === 'Upload failed' ? (
               <div className="inline-flex items-center gap-1.5">
-                <span className="text-[11px] font-medium text-red-600 px-2 py-1 rounded-lg bg-red-50 border border-red-200">
+                <span className="min-h-[36px] inline-flex items-center text-[11px] font-medium text-red-600 px-2.5 py-1.5 rounded-lg bg-red-50 border border-red-200">
                   Upload failed
                 </span>
                 {metrics.screenshotDataUri && (
                   <button
                     type="button"
                     onClick={() => openScreenshot(item, screenType)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 transition"
+                    className="min-h-[36px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 transition"
                   >
-                    <ImageIcon className="w-3.5 h-3.5 text-blue-600" />
+                    <ImageIcon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                     <span>Preview</span>
                   </button>
                 )}
@@ -337,20 +381,20 @@ export const ReportTable: React.FC<ReportTableProps> = ({
               <button
                 type="button"
                 onClick={() => openScreenshot(item, screenType)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-700 transition"
+                className="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-700 transition min-w-0"
               >
-                <ImageIcon className="w-3.5 h-3.5 text-blue-600" />
-                <span>Screenshot</span>
+                <ImageIcon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                <span className="truncate">Screenshot</span>
               </button>
             )
           ) : isStatusBusy ? (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 text-[11px] font-medium italic">
-              <RotateCw className="w-3 h-3 animate-spin" />
+            <span className="w-full min-h-[36px] inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-semibold">
+              <RotateCw className="w-3.5 h-3.5 animate-spin shrink-0 text-amber-600" />
               {metrics.capturingScreenshot
-                ? 'Capturing...'
+                ? 'Capturing screenshot...'
                 : isCompleted
-                ? 'Uploading...'
-                : 'Generating...'}
+                ? 'Uploading screenshot...'
+                : 'Generating report...'}
             </span>
           ) : null}
 
@@ -360,26 +404,26 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                 href={reportUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-blue-700 hover:bg-blue-50 transition"
+                className="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-blue-700 hover:bg-blue-50 transition min-w-0"
               >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Report</span>
+                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Report</span>
               </a>
               <button
                 type="button"
                 onClick={() => handleCopyReportLink(copyId, reportUrl)}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-slate-700 hover:text-emerald-700 hover:border-emerald-300 transition"
+                className="min-h-[36px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-slate-700 hover:text-emerald-700 hover:border-emerald-300 transition min-w-0"
                 title="Copy PageSpeed report link"
               >
                 {copiedKey === copyId ? (
                   <>
-                    <Check className="w-3.5 h-3.5 text-emerald-600" />
-                    <span className="text-emerald-700">Copied</span>
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                    <span className="text-emerald-700 truncate">Copied</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>Copy</span>
+                    <Copy className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">Copy</span>
                   </>
                 )}
               </button>
@@ -388,13 +432,16 @@ export const ReportTable: React.FC<ReportTableProps> = ({
         </div>
 
         {/* Editable QA Comment */}
-        <input
-          type="text"
-          value={metrics.comment || ''}
-          onChange={(e) => onCommentChange(item.id, screenType, e.target.value)}
-          placeholder={`Add ${screenType} QA note...`}
-          className="w-full px-3 py-2 text-base sm:text-xs bg-white border border-slate-200 focus:border-emerald-500 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-none transition"
-        />
+        <div className="relative">
+          <MessageSquare className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={metrics.comment || ''}
+            onChange={(e) => onCommentChange(item.id, screenType, e.target.value)}
+            placeholder={`Add ${screenType} QA note...`}
+            className="w-full min-h-[36px] pl-8 pr-3 py-1.5 text-base sm:text-xs bg-white border border-slate-200 focus:border-emerald-500 rounded-lg text-slate-800 placeholder-slate-400 focus:outline-none transition"
+          />
+        </div>
       </div>
     );
   };
@@ -433,10 +480,10 @@ export const ReportTable: React.FC<ReportTableProps> = ({
           return (
             <article
               key={`card-${item.id || idx}`}
-              className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3 flex flex-col"
+              className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col"
             >
-              {/* Card Header */}
-              <div className="flex items-start justify-between gap-2.5">
+              {/* Card Header Strip */}
+              <div className="bg-slate-50/90 border-b border-slate-200/80 px-4 py-3 flex items-start justify-between gap-2.5">
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center gap-2">
                     <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md bg-[#B7E1CD] text-black border border-black/20 shrink-0">
@@ -480,7 +527,7 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                             setEditingNameId(item.id);
                             setTempName(item.pageName);
                           }}
-                          className="p-1 text-slate-400 hover:text-slate-700 rounded transition shrink-0"
+                          className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition shrink-0"
                           title="Edit page name"
                           aria-label="Edit page name"
                         >
@@ -494,6 +541,7 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                     href={item.pageUrl}
                     target="_blank"
                     rel="noopener noreferrer"
+                    title={item.pageUrl}
                     className="text-blue-600 hover:text-blue-800 underline flex items-center gap-1 font-mono text-[11px] min-w-0"
                   >
                     <span className="truncate">{item.pageUrl}</span>
@@ -527,31 +575,33 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                 )}
               </div>
 
-              {/* Paired Mobile & Desktop Score Panels */}
-              <div className="space-y-2.5 flex-1">
-                {renderCardDevicePanel(
-                  item,
-                  'Mobile',
-                  isMobileCompleted,
-                  isMobileRunning,
-                  mScreenshotUrl,
-                  mobileReportUrl
-                )}
-                {renderCardDevicePanel(
-                  item,
-                  'Desktop',
-                  isDesktopCompleted,
-                  isDesktopRunning,
-                  dScreenshotUrl,
-                  desktopReportUrl
+              {/* Card Body: Paired Mobile & Desktop Score Panels */}
+              <div className="p-3.5 sm:p-4 space-y-3 flex-1 flex flex-col">
+                <div className="grid grid-cols-1 min-[560px]:grid-cols-2 md:grid-cols-1 gap-3 flex-1">
+                  {renderCardDevicePanel(
+                    item,
+                    'Mobile',
+                    isMobileCompleted,
+                    isMobileRunning,
+                    mScreenshotUrl,
+                    mobileReportUrl
+                  )}
+                  {renderCardDevicePanel(
+                    item,
+                    'Desktop',
+                    isDesktopCompleted,
+                    isDesktopRunning,
+                    dScreenshotUrl,
+                    desktopReportUrl
+                  )}
+                </div>
+
+                {hasError && item.errorMessage && (
+                  <div className="bg-red-50 text-red-700 text-xs px-3 py-2 rounded-lg border border-red-200 break-words">
+                    ⚠️ Audit error: {item.errorMessage}
+                  </div>
                 )}
               </div>
-
-              {hasError && item.errorMessage && (
-                <div className="bg-red-50 text-red-700 text-xs px-3 py-2 rounded-lg border border-red-200 break-words">
-                  ⚠️ Audit error: {item.errorMessage}
-                </div>
-              )}
             </article>
           );
         })}

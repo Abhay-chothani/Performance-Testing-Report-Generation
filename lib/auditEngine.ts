@@ -164,6 +164,7 @@ export async function auditPageWithRetry(
   options?: PageAuditOptions
 ): Promise<PageAuditResult> {
   const TIMEOUT_MS = 360000;
+  let forceSkipPlaywright = false;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (options?.signal?.aborted || options?.isCancelled?.()) {
@@ -202,6 +203,7 @@ export async function auditPageWithRetry(
           timestamp,
           useCachedReference: false,
           deferScreenshotUpload: true,
+          skipPlaywright: forceSkipPlaywright,
         }),
         signal: controller.signal,
       });
@@ -209,6 +211,37 @@ export async function auditPageWithRetry(
       if (timeoutId) {
         clearTimeout(timeoutId);
         timeoutId = undefined;
+      }
+
+      // Handle Vercel/gateway timeouts (HTTP 504/502/503) before parsing non-JSON HTML error bodies
+      if (res.status === 504 || res.status === 502 || res.status === 503) {
+        if (attempt < maxRetries) {
+          forceSkipPlaywright = true;
+          const backoff = 1500 * (attempt + 1) + Math.floor(Math.random() * 500);
+          console.warn(
+            `[AuditEngine] HTTP ${res.status} on ${url}. Retrying via fast REST API fallback (attempt ${attempt + 1}/${maxRetries}) in ${backoff}ms...`
+          );
+          const okToContinue = await sleepAbortable(backoff, options?.signal);
+          if (!okToContinue || options?.isCancelled?.()) {
+            return buildUnifiedErrorPageResult(url, 'Audit cancelled');
+          }
+          continue;
+        }
+        const gatewayMsg = `Server timed out (HTTP ${res.status}) — click Re-audit to retry`;
+        const errRes = buildUnifiedErrorPageResult(url, gatewayMsg);
+        options?.onDeviceComplete?.('Mobile', {
+          success: false,
+          screenType: 'Mobile',
+          metrics: errRes.mobile,
+          errorMessage: gatewayMsg,
+        });
+        options?.onDeviceComplete?.('Desktop', {
+          success: false,
+          screenType: 'Desktop',
+          metrics: errRes.desktop,
+          errorMessage: gatewayMsg,
+        });
+        return errRes;
       }
 
       let data: any = {};

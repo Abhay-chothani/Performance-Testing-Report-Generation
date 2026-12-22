@@ -267,6 +267,7 @@ export async function POST(req: NextRequest) {
       timezone,
       concurrency,
       screenshotOnly = false,
+      skipPlaywright = false,
       useCachedReference = false,
       deferScreenshotUpload = false,
     } = body;
@@ -353,7 +354,9 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 2. PRIMARY: Real pagespeed.web.dev Live Audit via Headless Chromium (local environments)
+    // 2. PRIMARY: Real pagespeed.web.dev Live Audit via Headless Chromium (local & remote)
+    // Skipped when caller retries after a Vercel gateway timeout (HTTP 504/502/503) so fast REST scores succeed.
+    if (!skipPlaywright || screenshotOnly) {
     try {
       const liveResult = await runPlaywrightLiveAudit(parsedUrl, strategy, {
         deferScreenshotUpload: Boolean(deferScreenshotUpload),
@@ -438,6 +441,7 @@ export async function POST(req: NextRequest) {
         );
       }
       console.warn('[PageSpeed Route] Playwright live audit attempt failed, trying REST API fallback:', liveErr);
+    }
     }
 
     // 3. Official Google PageSpeed Insights REST API (Vercel & fallback)

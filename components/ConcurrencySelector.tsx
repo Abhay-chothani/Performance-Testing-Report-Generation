@@ -30,6 +30,8 @@ export const ConcurrencySelector: React.FC<ConcurrencySelectorProps> = ({
       disabled={disabled}
       leadingIcon={<Zap className="w-4 h-4 text-amber-500 fill-amber-500" />}
       labelPrefix="Concurrency:"
+      className="!w-full lg:!w-auto min-w-0"
+      triggerClassName="!w-full lg:!w-auto min-w-0"
       title="Concurrent URL audit worker pool size"
       ariaLabel="Concurrency"
     />

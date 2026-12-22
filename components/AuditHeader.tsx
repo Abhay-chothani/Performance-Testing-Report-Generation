@@ -111,18 +111,18 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
             isMetaExpanded ? 'md:pb-3 md:border-b md:border-slate-800/80' : ''
           }`}
         >
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 md:shrink-0">
             <div className="w-9 h-9 sm:w-11 sm:h-11 rounded-xl bg-gradient-to-tr from-emerald-600 to-teal-400 flex items-center justify-center shadow-lg shadow-emerald-500/20 text-white font-black text-base sm:text-xl shrink-0">
               ⚡
             </div>
             <div className="min-w-0">
-              <h1 className="text-sm sm:text-xl lg:text-2xl font-extrabold tracking-tight bg-gradient-to-r from-white via-slate-100 to-slate-300 bg-clip-text text-transparent truncate">
+              <h1 className="text-base sm:text-xl lg:text-2xl font-extrabold tracking-tight leading-tight sm:whitespace-nowrap bg-gradient-to-r from-white via-slate-100 to-slate-300 bg-clip-text text-transparent">
                 PageSpeed QA Report Generator
               </h1>
-              <p className="hidden sm:block text-xs sm:text-sm text-slate-400 truncate">
-                Automated Google PageSpeed testing &amp; exact 12-column styled Excel report generator
+              <p className="hidden sm:block text-xs sm:text-sm leading-snug text-slate-400">
+                Run, track &amp; export automated PageSpeed reports
               </p>
-              <p className="sm:hidden text-[11px] text-slate-400 truncate">
+              <p className="sm:hidden text-xs leading-snug text-slate-400">
                 Mobile &amp; Desktop Performance Audits
               </p>
             </div>
@@ -154,10 +154,10 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
           </div>
 
           {/* Desktop/Tablet Quick Score Legend & Action Buttons (md+) */}
-          <div className="hidden md:flex items-center gap-2 flex-wrap justify-end">
+          <div className="hidden md:flex items-center gap-2 flex-wrap justify-end min-w-0">
             {/* Legend */}
             <div className="hidden xl:flex items-center gap-2 bg-slate-950/70 border border-slate-800 px-3 py-1.5 rounded-lg text-xs">
-              <span className="text-slate-400 font-medium mr-1">Lighthouse Scale:</span>
+              <span className="hidden 2xl:inline text-slate-400 font-medium mr-1">Lighthouse Scale:</span>
               <span className="inline-flex items-center gap-1 font-bold px-2 py-0.5 rounded bg-[#38761D] text-white">
                 90–100
               </span>

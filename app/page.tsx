@@ -757,15 +757,19 @@ export default function HomePage() {
     }
   };
 
-  const handleCancelAudit = () => {
+  const abortActiveAudit = (reason: string) => {
     auditRunIdRef.current += 1;
     cancelRequestedRef.current = true;
     if (auditAbortControllerRef.current) {
-      auditAbortControllerRef.current.abort('Stopped by user');
+      auditAbortControllerRef.current.abort(reason);
       auditAbortControllerRef.current = null;
     }
     cancelAllBackgroundUploads();
     setIsAuditing(false);
+  };
+
+  const handleCancelAudit = () => {
+    abortActiveAudit('Stopped by user');
     setProgress((prev) => ({
       ...prev,
       activeCount: 0,
@@ -818,6 +822,9 @@ export default function HomePage() {
   };
 
   const handleClearAll = () => {
+    abortActiveAudit('Cleared by user');
+    activeSavedReportIdRef.current = null;
+    pendingHistorySyncRef.current = false;
     setItems([]);
     setViewingHistoricalReport(null);
     setRateLimitBanner(null);
@@ -1062,6 +1069,7 @@ export default function HomePage() {
             onClearAll={handleClearAll}
             filterScore={filterScore}
             onFilterScoreChange={setFilterScore}
+            isAuditing={isAuditing}
           />
         )}
 

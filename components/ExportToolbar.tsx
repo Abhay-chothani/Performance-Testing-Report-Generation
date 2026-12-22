@@ -17,6 +17,7 @@ interface ExportToolbarProps {
   onClearAll: () => void;
   filterScore: 'all' | 'needs-work' | 'critical';
   onFilterScoreChange: (val: 'all' | 'needs-work' | 'critical') => void;
+  isAuditing?: boolean;
 }
 
 type ScoreFilter = 'all' | 'needs-work' | 'critical';
@@ -35,6 +36,7 @@ export const ExportToolbar: React.FC<ExportToolbarProps> = ({
   onClearAll,
   filterScore,
   onFilterScoreChange,
+  isAuditing = false,
 }) => {
   const [isExporting, setIsExporting] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -165,10 +167,14 @@ export const ExportToolbar: React.FC<ExportToolbarProps> = ({
           setIsClearConfirmOpen(false);
           onClearAll();
         }}
-        title="Clear All Audit Results?"
-        description="This will remove all current PageSpeed audit data, scores, and QA comments from the table. This action cannot be undone."
+        title={isAuditing ? 'Stop Audit & Clear All Results?' : 'Clear All Audit Results?'}
+        description={
+          isAuditing
+            ? 'An audit is currently in progress. Clearing will stop the active audit and remove all current PageSpeed data, scores, and QA comments from the table. This action cannot be undone.'
+            : 'This will remove all current PageSpeed audit data, scores, and QA comments from the table. This action cannot be undone.'
+        }
         cancelLabel="Cancel"
-        confirmLabel="Yes, Clear Results"
+        confirmLabel={isAuditing ? 'Yes, Stop & Clear' : 'Yes, Clear Results'}
       />
     </div>
   );

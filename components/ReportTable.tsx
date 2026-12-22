@@ -353,13 +353,7 @@ export const ReportTable: React.FC<ReportTableProps> = ({
         </div>
 
         {/* Screenshot & Report Link Actions */}
-        <div
-          className={
-            isCompleted && reportUrl && screenshotUrl && screenshotUrl !== 'Upload failed'
-              ? 'grid grid-cols-3 gap-1.5 pt-0.5'
-              : 'flex flex-wrap items-center gap-1.5 pt-0.5'
-          }
-        >
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
           {screenshotUrl && isCompleted ? (
             screenshotUrl === 'Upload failed' ? (
               <div className="inline-flex items-center gap-1.5">
@@ -381,7 +375,7 @@ export const ReportTable: React.FC<ReportTableProps> = ({
               <button
                 type="button"
                 onClick={() => openScreenshot(item, screenType)}
-                className="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-700 transition min-w-0"
+                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-slate-700 hover:border-blue-300 hover:text-blue-700 transition min-w-0"
               >
                 <ImageIcon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                 <span className="truncate">Screenshot</span>
@@ -404,7 +398,7 @@ export const ReportTable: React.FC<ReportTableProps> = ({
                 href={reportUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-blue-700 hover:bg-blue-50 transition min-w-0"
+                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-blue-700 hover:bg-blue-50 transition min-w-0"
               >
                 <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">Report</span>
@@ -412,7 +406,7 @@ export const ReportTable: React.FC<ReportTableProps> = ({
               <button
                 type="button"
                 onClick={() => handleCopyReportLink(copyId, reportUrl)}
-                className="min-h-[36px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-slate-700 hover:text-emerald-700 hover:border-emerald-300 transition min-w-0"
+                className="flex-1 min-h-[36px] inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-white border border-slate-200 text-slate-700 hover:text-emerald-700 hover:border-emerald-300 transition min-w-0"
                 title="Copy PageSpeed report link"
               >
                 {copiedKey === copyId ? (
@@ -449,8 +443,14 @@ export const ReportTable: React.FC<ReportTableProps> = ({
   return (
     <div className="mb-12">
       {/* Mobile & Tablet Card View (< lg) */}
-      <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div
+        className={`lg:hidden grid grid-cols-1 gap-4 ${
+          items.length === 1 ? '' : 'md:grid-cols-2'
+        }`}
+      >
         {items.map((item, idx) => {
+          const isWideCard =
+            items.length === 1 || (items.length % 2 === 1 && idx === items.length - 1);
           const isNameEditing = editingNameId === item.id;
           const hasError = item.status === 'error';
 
@@ -480,7 +480,9 @@ export const ReportTable: React.FC<ReportTableProps> = ({
           return (
             <article
               key={`card-${item.id || idx}`}
-              className="bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col"
+              className={`bg-white rounded-2xl border border-slate-200 shadow-sm hover:shadow-md transition-shadow overflow-hidden flex flex-col ${
+                isWideCard && items.length > 1 ? 'md:col-span-2' : ''
+              }`}
             >
               {/* Card Header Strip */}
               <div className="bg-slate-50/90 border-b border-slate-200/80 px-4 py-3 flex items-start justify-between gap-2.5">
@@ -577,7 +579,11 @@ export const ReportTable: React.FC<ReportTableProps> = ({
 
               {/* Card Body: Paired Mobile & Desktop Score Panels */}
               <div className="p-3.5 sm:p-4 space-y-3 flex-1 flex flex-col">
-                <div className="grid grid-cols-1 min-[560px]:grid-cols-2 md:grid-cols-1 gap-3 flex-1">
+                <div
+                  className={`grid grid-cols-1 min-[560px]:grid-cols-2 gap-3 flex-1 ${
+                    isWideCard ? '' : 'md:grid-cols-1'
+                  }`}
+                >
                   {renderCardDevicePanel(
                     item,
                     'Mobile',

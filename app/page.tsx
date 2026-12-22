@@ -104,6 +104,7 @@ export default function HomePage() {
   const cancelRequestedRef = useRef(false);
   const auditAbortControllerRef = useRef<AbortController | null>(null);
   const auditRunIdRef = useRef<number>(0);
+  const activeReauditIdsRef = useRef<Set<string>>(new Set());
 
   // Modal States
   const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
@@ -600,8 +601,18 @@ export default function HomePage() {
     }
   };
 
-  // Re-audit an individual item independently without blocking or resetting other rows
+  // Re-audit an individual item respecting batch state & selected concurrency limit
   const handleReauditUrl = async (url: string, itemId: string) => {
+    const maxConcurrency = Math.min(5, Math.max(1, concurrency));
+    if (
+      isAuditing ||
+      activeReauditIdsRef.current.has(itemId) ||
+      activeReauditIdsRef.current.size >= maxConcurrency
+    ) {
+      return;
+    }
+    activeReauditIdsRef.current.add(itemId);
+
     // 1. Immediately reset ONLY this specific row to loading and clear auto-failure comments
     setItems((prev) =>
       prev.map((item) => {
@@ -652,6 +663,7 @@ export default function HomePage() {
 
     try {
       const auditRes = await auditPageWithRetry(url, apiKey, 2, 3000, {
+        concurrency: maxConcurrency,
         onDeviceComplete: (screenType, devRes) => {
           applyDeviceAuditUpdate(itemId, url, screenType, devRes);
         },
@@ -689,6 +701,7 @@ export default function HomePage() {
               screenshotUrl: item.mobile.screenshotUrl || auditRes.mobile.screenshotUrl,
               imgbbUrl: item.mobile.imgbbUrl || auditRes.mobile.imgbbUrl,
               directImageUrl: item.mobile.directImageUrl || auditRes.mobile.directImageUrl,
+              screenshotDataUri: auditRes.mobile.screenshotDataUri || item.mobile.screenshotDataUri,
               comment: preservedMobileComment || auditRes.mobile.comment,
             },
             desktop: {
@@ -696,6 +709,7 @@ export default function HomePage() {
               screenshotUrl: item.desktop.screenshotUrl || auditRes.desktop.screenshotUrl,
               imgbbUrl: item.desktop.imgbbUrl || auditRes.desktop.imgbbUrl,
               directImageUrl: item.desktop.directImageUrl || auditRes.desktop.directImageUrl,
+              screenshotDataUri: auditRes.desktop.screenshotDataUri || item.desktop.screenshotDataUri,
               comment: preservedDesktopComment || auditRes.desktop.comment,
             },
             status: auditRes.success ? 'completed' : 'error',
@@ -738,6 +752,8 @@ export default function HomePage() {
           };
         })
       );
+    } finally {
+      activeReauditIdsRef.current.delete(itemId);
     }
   };
 
@@ -831,8 +847,10 @@ export default function HomePage() {
       (i) => i.status === 'error' || i.mobile.status === 'error' || i.desktop.status === 'error'
     );
     if (failed.length === 0 || isAuditing) return;
+    cancelRequestedRef.current = false;
     setRateLimitBanner(null);
     for (const item of failed) {
+      if (cancelRequestedRef.current) break;
       await handleReauditUrl(item.pageUrl, item.id);
     }
   };
@@ -920,29 +938,29 @@ export default function HomePage() {
       <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-8">
         {/* Historical Report Viewing Banner */}
         {viewingHistoricalReport && (
-          <div className="bg-gradient-to-r from-teal-900 to-slate-900 border border-teal-700/60 text-white rounded-2xl p-4 mb-6 shadow-lg flex flex-col sm:flex-row items-center justify-between gap-3 animate-in fade-in">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-teal-500/20 border border-teal-500/40 flex items-center justify-center text-teal-300">
+          <div className="bg-gradient-to-r from-teal-900 to-slate-900 border border-teal-700/60 text-white rounded-2xl p-4 mb-6 shadow-lg flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 animate-in fade-in">
+            <div className="flex items-start sm:items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-teal-500/20 border border-teal-500/40 flex items-center justify-center text-teal-300 shrink-0">
                 <History className="w-5 h-5" />
               </div>
-              <div>
-                <div className="flex items-center gap-2">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-[11px] uppercase font-bold tracking-wider text-teal-400">
                     Viewing Saved Monthly Snapshot
                   </span>
-                  <span className="text-xs px-2 py-0.5 rounded-full font-bold bg-teal-500/30 text-teal-200 border border-teal-400/40">
+                  <span className="text-xs px-2 py-0.5 rounded-full font-bold bg-teal-500/30 text-teal-200 border border-teal-400/40 whitespace-nowrap">
                     {viewingHistoricalReport.monthYear}
                   </span>
                 </div>
-                <h3 className="font-bold text-sm text-slate-100">{viewingHistoricalReport.name}</h3>
+                <h3 className="font-bold text-sm text-slate-100 truncate">{viewingHistoricalReport.name}</h3>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
               <button
                 type="button"
                 onClick={() => setIsHistoryModalOpen(true)}
-                className="px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
+                className="flex-1 sm:flex-none min-h-[38px] px-3.5 py-1.5 text-xs font-semibold rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition text-center whitespace-nowrap"
               >
                 Other Months
               </button>
@@ -952,9 +970,9 @@ export default function HomePage() {
                   setViewingHistoricalReport(null);
                   handleLoadDemoReport();
                 }}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-xl bg-white text-slate-900 hover:bg-slate-100 transition shadow-sm"
+                className="flex-1 sm:flex-none min-h-[38px] flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-xl bg-white text-slate-900 hover:bg-slate-100 transition shadow-sm whitespace-nowrap"
               >
-                <ArrowLeft className="w-3.5 h-3.5" />
+                <ArrowLeft className="w-3.5 h-3.5 shrink-0" />
                 <span>Return to Live Audit</span>
               </button>
             </div>
@@ -1054,6 +1072,7 @@ export default function HomePage() {
           onPageNameChange={handlePageNameChange}
           onReauditUrl={handleReauditUrl}
           isAuditing={isAuditing}
+          concurrency={concurrency}
         />
       </main>
 
@@ -1085,12 +1104,12 @@ export default function HomePage() {
       />
 
       {/* Footer */}
-      <footer className="bg-white border-t border-slate-200 py-6 text-center text-xs text-slate-500">
-        <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
+      <footer className="bg-white border-t border-slate-200 pt-5 pb-safe text-center sm:text-left text-xs text-slate-500">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2">
           <span>
             <strong>PageSpeed QA Report Generator</strong> — Parallel Execution &amp; Automated Monthly Scheduler
           </span>
-          <span className="font-mono text-slate-400">
+          <span className="font-mono text-[11px] sm:text-xs text-slate-400">
             Compliant with Book.xlsx exact schema &amp; Lighthouse rules
           </span>
         </div>

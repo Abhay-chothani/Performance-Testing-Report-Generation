@@ -47,7 +47,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="relative bg-slate-900 border border-slate-700 text-white w-[95vw] sm:w-full max-w-4xl max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl p-4 sm:p-6 shadow-2xl"
+        className="relative bg-slate-900 border border-slate-700 text-white w-[95vw] sm:w-full max-w-4xl max-h-[92dvh] sm:max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl p-4 sm:p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -81,18 +81,19 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setIsZoomed((z) => !z)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 hover:bg-slate-800 rounded-lg text-xs font-medium text-slate-300 hover:text-white border border-slate-700/80 transition"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 hover:bg-slate-800 rounded-lg text-xs font-medium text-slate-300 hover:text-white border border-slate-700/80 transition"
                   title={isZoomed ? 'Fit Width (100%)' : 'Zoom (150%)'}
+                  aria-label={isZoomed ? 'Fit Width' : 'Zoom 150%'}
                 >
                   {isZoomed ? (
                     <>
-                      <ZoomOut className="w-3.5 h-3.5" />
-                      <span>Fit Width</span>
+                      <ZoomOut className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                      <span className="hidden sm:inline">Fit Width</span>
                     </>
                   ) : (
                     <>
-                      <ZoomIn className="w-3.5 h-3.5" />
-                      <span>Zoom 150%</span>
+                      <ZoomIn className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+                      <span className="hidden sm:inline">Zoom 150%</span>
                     </>
                   )}
                 </button>
@@ -121,7 +122,7 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
         {/* Screenshot Content */}
         <div
           ref={scrollContainerRef}
-          className={`flex-1 min-h-0 max-h-[75vh] overscroll-contain bg-slate-950/80 rounded-xl my-3 border border-slate-800/80 ${
+          className={`flex-1 min-h-0 max-h-[75dvh] overscroll-contain scroll-touch bg-slate-950/80 rounded-xl my-3 border border-slate-800/80 ${
             isZoomed ? 'overflow-auto' : 'overflow-y-auto overflow-x-hidden'
           }`}
         >

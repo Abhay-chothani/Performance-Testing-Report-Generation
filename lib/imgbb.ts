@@ -1,8 +1,18 @@
 
 export const DEFAULT_IMGBB_API_KEY = '8e2b909236c458c46c0845917c09f5da';
 
+export function getImgbbApiKeys(apiKeyOverride?: string): string[] {
+  const raw = apiKeyOverride || process.env.IMGBB_API_KEY || DEFAULT_IMGBB_API_KEY;
+  const parsed = raw
+    .split(',')
+    .map((k) => k.trim().replace(/^["']|["']$/g, ''))
+    .filter((k) => k.length > 0);
+  const unique = Array.from(new Set(parsed));
+  return unique.length > 0 ? unique : [DEFAULT_IMGBB_API_KEY];
+}
+
 export function getImgbbApiKey(): string {
-  return process.env.IMGBB_API_KEY || DEFAULT_IMGBB_API_KEY;
+  return getImgbbApiKeys()[0];
 }
 
 export function deriveSlug(url: string): string {
@@ -35,7 +45,8 @@ export interface ImgbbUploadResult {
 }
 
 const DEFAULT_FREEIMAGE_API_KEY = '6d207e02198a847aa98d0a2a901485a5';
-let imgbbCooldownUntil = 0;
+const keyCooldownUntil = new Map<string, number>();
+let nextImgbbKeyIndex = 0;
 
 async function uploadBase64ToFreeimage(
   rawBase64: string,
@@ -104,7 +115,7 @@ export async function uploadBase64ToImgbb(
   name: string,
   apiKeyOverride?: string
 ): Promise<ImgbbUploadResult> {
-  const apiKey = apiKeyOverride || process.env.IMGBB_API_KEY || DEFAULT_IMGBB_API_KEY;
+  const keys = getImgbbApiKeys(apiKeyOverride);
   const rawBase64 = cleanBase64(base64Image);
 
   if (!rawBase64) {
@@ -117,16 +128,24 @@ export async function uploadBase64ToImgbb(
     };
   }
 
-  const MAX_RETRIES = 1;
-  const RETRY_DELAY_MS = 1000;
   let lastImgbbError = 'ImgBB upload failed';
+  const now = Date.now();
+  const startIdx = nextImgbbKeyIndex % keys.length;
+  nextImgbbKeyIndex = (startIdx + 1) % keys.length;
 
-  if (Date.now() < imgbbCooldownUntil) {
-    const fastFallback = await uploadBase64ToFreeimage(rawBase64, name);
-    if (fastFallback.success) return fastFallback;
+  // Build round-robin order skipping keys currently in cooldown
+  const candidateIndices: number[] = [];
+  for (let offset = 0; offset < keys.length; offset++) {
+    const idx = (startIdx + offset) % keys.length;
+    const until = keyCooldownUntil.get(keys[idx]) ?? 0;
+    if (now >= until) {
+      candidateIndices.push(idx);
+    }
   }
 
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+  for (const idx of candidateIndices) {
+    const apiKey = keys[idx];
+    const keyLabel = `key #${idx + 1}/${keys.length}`;
     const controller = new AbortController();
     let timeoutId: NodeJS.Timeout | number | undefined;
 
@@ -179,9 +198,9 @@ export async function uploadBase64ToImgbb(
         lowerErr.includes('forbidden');
 
       if (isPermanentAuthOrBan) {
-        imgbbCooldownUntil = Date.now() + 60_000;
-        console.warn(`[ImgBB] Upload rejected (${response.status}) for ${name}: ${lastImgbbError}. Trying Freeimage fallback...`);
-        break;
+        keyCooldownUntil.set(apiKey, Date.now() + 5 * 60_000);
+        console.warn(`[ImgBB] ${keyLabel} rejected (${response.status}) for ${name}: ${lastImgbbError}. Rotating...`);
+        continue;
       }
 
       const isTransient =
@@ -190,22 +209,17 @@ export async function uploadBase64ToImgbb(
         response.status >= 500 ||
         lowerErr.includes('limit') ||
         lowerErr.includes('internal upload error');
-      if (isTransient && attempt < MAX_RETRIES) {
-        const delay = RETRY_DELAY_MS * (attempt + 1);
-        await new Promise((r) => setTimeout(r, delay));
+
+      if (isTransient) {
+        keyCooldownUntil.set(apiKey, Date.now() + 60_000);
+        console.warn(`[ImgBB] ${keyLabel} rate-limited/failed (${response.status}) for ${name}: ${lastImgbbError}. Rotating...`);
         continue;
       }
 
-      if (isTransient) {
-        imgbbCooldownUntil = Date.now() + 60_000;
-      }
-      break;
+      console.warn(`[ImgBB] ${keyLabel} failed (${response.status}) for ${name}: ${lastImgbbError}. Trying next key...`);
     } catch (err: unknown) {
       lastImgbbError = err instanceof Error ? err.message : 'Unknown network error';
-      if (attempt < MAX_RETRIES) {
-        await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
-        continue;
-      }
+      console.warn(`[ImgBB] ${keyLabel} network error for ${name}: ${lastImgbbError}. Trying next key...`);
     } finally {
       if (timeoutId) {
         clearTimeout(timeoutId);

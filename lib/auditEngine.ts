@@ -455,11 +455,17 @@ const backgroundCaptureQueue: Array<{
 const activeUploadControllers = new Set<AbortController>();
 let activeUploadCount = 0;
 let isCaptureRunning = false;
+let captureCooldownTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
  * Immediately cancels all pending and in-flight background screenshot captures & uploads.
  */
 export function cancelAllBackgroundUploads(): void {
+  if (captureCooldownTimer) {
+    clearTimeout(captureCooldownTimer);
+    captureCooldownTimer = null;
+    isCaptureRunning = false;
+  }
   while (backgroundUploadQueue.length > 0) {
     const queued = backgroundUploadQueue.shift();
     queued?.cancel();
@@ -484,7 +490,11 @@ function drainBackgroundCaptureQueue(): void {
   if (!job) return;
   isCaptureRunning = true;
   void job.run().finally(() => {
-    setTimeout(() => {
+    if (captureCooldownTimer) {
+      clearTimeout(captureCooldownTimer);
+    }
+    captureCooldownTimer = setTimeout(() => {
+      captureCooldownTimer = null;
       isCaptureRunning = false;
       drainBackgroundCaptureQueue();
     }, 2000);
@@ -597,6 +607,8 @@ export function enqueueMissingScreenshotCapture(
                 desktopImgbbUrl: dUp?.imgbbUrl,
                 desktopDirectUrl: dUp?.directImageUrl,
               });
+            }).catch(() => {
+              resolve({});
             });
             void uploadBoth;
             return;

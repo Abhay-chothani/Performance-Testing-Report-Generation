@@ -167,37 +167,37 @@ export const UrlInputSection: React.FC<UrlInputSectionProps> = ({
         </div>
 
         {/* Quick presets & helpers */}
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 sm:flex-wrap w-full lg:w-auto">
           {/* Load Sample Demo */}
           <button
             type="button"
             onClick={onLoadDemoReport}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200/80 transition"
+            className="min-h-[38px] sm:min-h-0 flex items-center justify-center sm:justify-start gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200/80 transition"
             title="Load full 41-page audited report from Book.xlsx"
           >
-            <Sparkles className="w-3.5 h-3.5 text-teal-600" />
-            <span>Load Book.xlsx Report</span>
+            <Sparkles className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+            <span className="truncate">Load Book.xlsx</span>
           </button>
 
           {/* Load Sample URLs */}
           <button
             type="button"
             onClick={handleLoadDemoUrls}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition"
+            className="min-h-[38px] sm:min-h-0 flex items-center justify-center sm:justify-start gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 transition"
             title="Load 10 sample URLs from Giriraj Digital"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-slate-600" />
-            <span>Load 10 URLs</span>
+            <FileSpreadsheet className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+            <span className="truncate">Load 10 URLs</span>
           </button>
 
           {/* Upload File */}
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200/80 transition"
+            className="min-h-[38px] sm:min-h-0 flex items-center justify-center sm:justify-start gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 border border-blue-200/80 transition"
           >
-            <Upload className="w-3.5 h-3.5 text-blue-600" />
-            <span>Upload .xlsx / .csv</span>
+            <Upload className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+            <span className="truncate">Upload .xlsx / .csv</span>
           </button>
           <input
             type="file"
@@ -211,10 +211,10 @@ export const UrlInputSection: React.FC<UrlInputSectionProps> = ({
           <button
             type="button"
             onClick={() => setIsSitemapModalOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200/80 transition"
+            className="min-h-[38px] sm:min-h-0 flex items-center justify-center sm:justify-start gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200/80 transition"
           >
-            <Globe className="w-3.5 h-3.5 text-indigo-600" />
-            <span>Crawl Sitemap.xml</span>
+            <Globe className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+            <span className="truncate">Crawl Sitemap</span>
           </button>
 
           {/* Clear */}
@@ -222,10 +222,11 @@ export const UrlInputSection: React.FC<UrlInputSectionProps> = ({
             <button
               type="button"
               onClick={() => onUrlsTextChange('')}
-              className="p-1.5 text-slate-400 hover:text-slate-600 rounded-lg hover:bg-slate-100 transition"
+              className="col-span-2 sm:col-span-1 min-h-[38px] sm:min-h-0 px-3 sm:p-1.5 flex items-center justify-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-700 rounded-lg border border-slate-200 sm:border-transparent hover:bg-slate-100 transition"
               title="Clear all URLs"
             >
-              <RotateCcw className="w-4 h-4" />
+              <RotateCcw className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              <span className="sm:hidden">Clear URLs</span>
             </button>
           )}
         </div>
@@ -251,13 +252,13 @@ https://www.girirajdigital.com/ecommerce-solution/`}
       </div>
 
       {/* Action Footer */}
-      <div className="mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2">
-        <div className="text-xs text-slate-500">
+      <div className="mt-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 pt-2">
+        <div className="text-xs text-slate-500 min-w-0">
           💡 For each URL, both <strong className="text-slate-700">Mobile</strong> and{' '}
           <strong className="text-slate-700">Desktop</strong> audits will run automatically (2 rows per URL).
         </div>
 
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full sm:w-auto">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap lg:flex-nowrap items-stretch sm:items-center gap-3 w-full lg:w-auto sm:justify-end shrink-0">
           <ConcurrencySelector
             concurrency={concurrency}
             onConcurrencyChange={onConcurrencyChange}
@@ -268,9 +269,9 @@ https://www.girirajdigital.com/ecommerce-solution/`}
             type="button"
             disabled={isRunning || extractedUrls.length === 0}
             onClick={() => onRunAudit(extractedUrls)}
-            className="w-full sm:w-auto h-10 sm:h-auto flex items-center justify-center gap-2.5 px-6 py-2.5 rounded-xl font-bold text-sm bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-lg shadow-emerald-600/25 hover:shadow-emerald-600/35 active:scale-[0.98] transition disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap"
+            className="w-full sm:w-auto min-h-[42px] sm:min-h-0 flex items-center justify-center gap-2.5 px-6 py-2.5 rounded-xl font-bold text-sm bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-lg shadow-emerald-600/25 hover:shadow-emerald-600/35 active:scale-[0.98] transition disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap"
           >
-            <Play className="w-4 h-4 fill-white" />
+            <Play className="w-4 h-4 fill-white shrink-0" />
             <span>{isRunning ? 'Auditing In Progress...' : `Run PageSpeed Audit (${extractedUrls.length})`}</span>
           </button>
         </div>
@@ -331,11 +332,11 @@ https://www.girirajdigital.com/ecommerce-solution/`}
               </div>
             )}
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-end gap-2 pt-3 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() => setIsSitemapModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition"
+                  className="w-full sm:w-auto min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg border border-slate-200 sm:border-transparent transition"
                 >
                   Cancel
                 </button>
@@ -343,7 +344,7 @@ https://www.girirajdigital.com/ecommerce-solution/`}
                   type="button"
                   disabled={isFetchingSitemap || !sitemapUrl.trim()}
                   onClick={handleFetchSitemap}
-                  className="px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition disabled:opacity-50 flex items-center gap-1.5"
+                  className="w-full sm:w-auto min-h-[40px] sm:min-h-0 px-4 py-2 text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-1.5"
                 >
                   {isFetchingSitemap ? 'Crawling...' : 'Fetch URLs'}
                 </button>

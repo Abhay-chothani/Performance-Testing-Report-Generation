@@ -276,7 +276,7 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="bg-white w-[95vw] sm:w-full max-w-4xl max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl shadow-2xl border border-slate-200"
+        className="bg-white w-[95vw] sm:w-full max-w-4xl max-h-[92dvh] sm:max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl shadow-2xl border border-slate-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -321,8 +321,8 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
           )}
 
           {/* Saved Schedules Bar (Select / New / Delete) */}
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
-            <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200">
+            <div className="flex items-center gap-2 flex-1 min-w-0">
               <span className="text-xs font-bold text-slate-600 whitespace-nowrap">Schedule:</span>
               {schedules.length > 0 ? (
                 <CustomSelect<string>
@@ -349,11 +349,11 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
                 <span className="text-xs text-slate-500">New Schedule</span>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 w-full sm:w-auto">
               <button
                 type="button"
                 onClick={handleNewSchedule}
-                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition"
+                className="flex-1 sm:flex-none min-h-[38px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 transition"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>New</span>
@@ -362,7 +362,7 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
                 <button
                   type="button"
                   onClick={handleDeleteSchedule}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-rose-50 text-rose-600 border border-slate-300 hover:border-rose-200 transition"
+                  className="flex-1 sm:flex-none min-h-[38px] sm:min-h-0 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white hover:bg-rose-50 text-rose-600 border border-slate-300 hover:border-rose-200 transition"
                   title="Delete selected schedule"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -525,7 +525,7 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
               type="button"
               disabled={isRunningNow || isSaving || getCleanUrls().length === 0}
               onClick={handleRunNow}
-              className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 text-white transition disabled:opacity-50"
+              className="flex-1 sm:flex-none min-h-[42px] sm:min-h-0 flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl font-bold text-xs bg-slate-800 hover:bg-slate-700 text-white transition disabled:opacity-50"
               title="Execute full parallel audit right now and save snapshot"
             >
               {isRunningNow ? (
@@ -546,7 +546,7 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
               type="button"
               disabled={isSaving || isRunningNow}
               onClick={handleSave}
-              className="flex-1 sm:flex-none flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl font-bold text-xs bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-600/20 transition disabled:opacity-50"
+              className="flex-1 sm:flex-none min-h-[42px] sm:min-h-0 flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-xl font-bold text-xs bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-600/20 transition disabled:opacity-50"
             >
               {isSaving ? (
                 <>

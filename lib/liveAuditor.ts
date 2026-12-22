@@ -31,6 +31,13 @@ async function withPlaywrightSlot<T>(
   const minSpacingMs = maxActive === 1 ? 3000 : 1500;
 
   const state = globalForPlaywright.__pwPacer!;
+  const drainQueue = () => {
+    while (state.active < maxActive && state.queue.length > 0) {
+      const next = state.queue.shift();
+      if (next) next();
+    }
+  };
+
   await new Promise<void>((resolve, reject) => {
     const onAbort = () => {
       const idx = state.queue.indexOf(tryStart);
@@ -39,6 +46,7 @@ async function withPlaywrightSlot<T>(
     };
     const tryStart = () => {
       if (signal?.aborted) {
+        signal?.removeEventListener('abort', onAbort);
         reject(new Error('Audit cancelled'));
         return;
       }
@@ -77,8 +85,7 @@ async function withPlaywrightSlot<T>(
     return await fn();
   } finally {
     state.active = Math.max(0, state.active - 1);
-    const next = state.queue.shift();
-    if (next) next();
+    drainQueue();
   }
 }
 

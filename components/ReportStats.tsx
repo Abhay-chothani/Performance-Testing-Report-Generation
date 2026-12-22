@@ -73,13 +73,13 @@ export const ReportStats: React.FC<ReportStatsProps> = ({ items }) => {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
       {/* 1. Mobile Performance Card */}
-      <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex flex-col justify-between">
-        <div className="flex items-center justify-between mb-3">
+      <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-sm flex flex-col justify-between">
+        <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
           <div className="flex items-center gap-2 text-slate-700 font-bold text-sm">
-            <Smartphone className="w-4 h-4 text-blue-600" />
+            <Smartphone className="w-4 h-4 text-blue-600 shrink-0" />
             <span>Avg. Mobile Performance</span>
           </div>
-          <span className={`text-base font-extrabold px-3 py-1 rounded-lg ${getScoreBadge(avgMobilePerf)}`}>
+          <span className={`text-sm sm:text-base font-extrabold px-2.5 sm:px-3 py-1 rounded-lg whitespace-nowrap ${getScoreBadge(avgMobilePerf)}`}>
             {avgMobilePerf}/100
           </span>
         </div>
@@ -100,13 +100,13 @@ export const ReportStats: React.FC<ReportStatsProps> = ({ items }) => {
       </div>
 
       {/* 2. Desktop Performance Card */}
-      <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex flex-col justify-between">
-        <div className="flex items-center justify-between mb-3">
+      <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-sm flex flex-col justify-between">
+        <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
           <div className="flex items-center gap-2 text-slate-700 font-bold text-sm">
-            <Monitor className="w-4 h-4 text-purple-600" />
+            <Monitor className="w-4 h-4 text-purple-600 shrink-0" />
             <span>Avg. Desktop Performance</span>
           </div>
-          <span className={`text-base font-extrabold px-3 py-1 rounded-lg ${getScoreBadge(avgDesktopPerf)}`}>
+          <span className={`text-sm sm:text-base font-extrabold px-2.5 sm:px-3 py-1 rounded-lg whitespace-nowrap ${getScoreBadge(avgDesktopPerf)}`}>
             {avgDesktopPerf}/100
           </span>
         </div>
@@ -127,7 +127,7 @@ export const ReportStats: React.FC<ReportStatsProps> = ({ items }) => {
       </div>
 
       {/* 3. Distribution Breakdown */}
-      <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex flex-col justify-between">
+      <div className="bg-white rounded-2xl p-4 sm:p-5 border border-slate-200/80 shadow-sm flex flex-col justify-between">
         <div className="flex items-center gap-2 text-slate-700 font-bold text-sm mb-3">
           <Gauge className="w-4 h-4 text-emerald-600" />
           <span>Performance Distribution</span>
@@ -155,7 +155,7 @@ export const ReportStats: React.FC<ReportStatsProps> = ({ items }) => {
       </div>
 
       {/* 4. Total Scope Summary */}
-      <div className="bg-gradient-to-br from-slate-900 to-slate-800 rounded-2xl p-5 text-white shadow-sm flex flex-col justify-between">
+      <div className="bg-gradient-to-br from-slate-900 to-slate-800 rounded-2xl p-4 sm:p-5 text-white shadow-sm flex flex-col justify-between">
         <div>
           <span className="text-xs uppercase tracking-wider text-slate-400 font-bold">QA Scope</span>
           <div className="text-3xl font-extrabold text-white mt-1">

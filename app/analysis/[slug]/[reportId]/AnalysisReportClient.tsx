@@ -304,16 +304,16 @@ export const AnalysisReportClient: React.FC<AnalysisReportClientProps> = ({
     <div className="min-h-screen bg-slate-100 text-slate-900">
       {/* Top Bar */}
       <header className="sticky top-0 z-40 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 text-white shadow-lg">
-        <div className="max-w-5xl mx-auto px-3 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="max-w-5xl mx-auto px-3 sm:px-6 py-2.5 sm:py-3 flex flex-col md:flex-row md:items-center justify-between gap-2.5 md:gap-3">
+          <div className="flex items-center justify-between md:justify-start gap-2.5 min-w-0">
             <Link
               href="/"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition shrink-0"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] md:min-h-0 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition shrink-0"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Dashboard</span>
             </Link>
-            <div className="min-w-0">
+            <div className="min-w-0 text-right md:text-left">
               <p className="text-xs sm:text-sm font-bold text-white truncate">
                 PageSpeed Insights Analysis
               </p>
@@ -325,12 +325,12 @@ export const AnalysisReportClient: React.FC<AnalysisReportClientProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center justify-between md:justify-end gap-2 overflow-x-auto no-scrollbar scroll-touch pb-0.5 md:pb-0">
             {/* Device Switcher */}
-            <div className="flex items-center rounded-xl bg-slate-800 p-1 border border-slate-700">
+            <div className="flex items-center rounded-xl bg-slate-800 p-1 border border-slate-700 shrink-0">
               <Link
                 href={mobileHref}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
                   isMobile
                     ? 'bg-blue-600 text-white shadow-sm'
                     : 'text-slate-300 hover:text-white'
@@ -341,7 +341,7 @@ export const AnalysisReportClient: React.FC<AnalysisReportClientProps> = ({
               </Link>
               <Link
                 href={desktopHref}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition whitespace-nowrap ${
                   !isMobile
                     ? 'bg-purple-600 text-white shadow-sm'
                     : 'text-slate-300 hover:text-white'
@@ -352,48 +352,54 @@ export const AnalysisReportClient: React.FC<AnalysisReportClientProps> = ({
               </Link>
             </div>
 
-            {/* Copy Shareable Link */}
-            <button
-              type="button"
-              onClick={handleCopyLink}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition shadow-sm"
-              title="Copy full shareable report URL"
-            >
-              {copiedLink ? (
-                <>
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Copied!</span>
-                </>
-              ) : (
-                <>
-                  <Copy className="w-3.5 h-3.5" />
-                  <span>Copy Link</span>
-                </>
-              )}
-            </button>
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              {/* Copy Shareable Link */}
+              <button
+                type="button"
+                onClick={handleCopyLink}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] md:min-h-0 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white transition shadow-sm whitespace-nowrap"
+                title="Copy full shareable report URL"
+                aria-label="Copy shareable report link"
+              >
+                {copiedLink ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Copied!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span className="sm:hidden">Copy</span>
+                    <span className="hidden sm:inline">Copy Link</span>
+                  </>
+                )}
+              </button>
 
-            {/* Re-test under new ID */}
-            <button
-              type="button"
-              onClick={handleNewTestRun}
-              disabled={isLoading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition disabled:opacity-50"
-              title="Run a fresh analysis under a new report ID"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">Re-test</span>
-            </button>
+              {/* Re-test under new ID */}
+              <button
+                type="button"
+                onClick={handleNewTestRun}
+                disabled={isLoading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] md:min-h-0 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition disabled:opacity-50 whitespace-nowrap"
+                title="Run a fresh analysis under a new report ID"
+                aria-label="Re-test"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">Re-test</span>
+              </button>
 
-            <a
-              href={livePsiUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
-              title="Open on Google PageSpeed Insights"
-            >
-              <span className="hidden md:inline">PageSpeed.web.dev</span>
-              <ExternalLink className="w-3.5 h-3.5" />
-            </a>
+              <a
+                href={livePsiUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] md:min-h-0 rounded-xl text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition whitespace-nowrap"
+                title="Open on Google PageSpeed Insights"
+                aria-label="Open on PageSpeed.web.dev"
+              >
+                <span className="hidden md:inline">PageSpeed.web.dev</span>
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
           </div>
         </div>
       </header>
@@ -505,7 +511,7 @@ export const AnalysisReportClient: React.FC<AnalysisReportClientProps> = ({
                   value={apiKey}
                   onChange={(e) => handleApiKeyUpdate(e.target.value)}
                   placeholder="Optional: Paste Google PageSpeed API Key..."
-                  className="w-full pl-9 pr-3 py-2 text-xs font-mono bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
+                  className="w-full pl-9 pr-3 py-2 text-base sm:text-xs font-mono bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:border-emerald-500"
                 />
               </div>
               <button

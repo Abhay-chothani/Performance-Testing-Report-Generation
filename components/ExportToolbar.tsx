@@ -116,7 +116,7 @@ export const ExportToolbar: React.FC<ExportToolbarProps> = ({
           type="button"
           onClick={handleCopyGoogleSheets}
           disabled={items.length === 0}
-          className="w-full sm:w-auto h-10 flex items-center justify-center gap-1.5 px-4 text-xs sm:text-sm font-bold rounded-xl bg-slate-800 hover:bg-slate-700 text-white shadow-sm transition disabled:opacity-50"
+          className="w-full sm:w-auto min-h-[42px] sm:min-h-0 sm:h-10 flex items-center justify-center gap-1.5 px-4 text-xs sm:text-sm font-bold rounded-xl bg-slate-800 hover:bg-slate-700 text-white shadow-sm transition disabled:opacity-50"
           title="Copy formatted table to paste directly into Google Sheets (Ctrl+V)"
         >
           {copied ? (
@@ -137,7 +137,7 @@ export const ExportToolbar: React.FC<ExportToolbarProps> = ({
           type="button"
           onClick={handleExportExcel}
           disabled={isExporting || items.length === 0}
-          className="w-full sm:w-auto h-10 flex items-center justify-center gap-2 px-5 text-xs sm:text-sm font-bold rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-md shadow-emerald-600/20 active:scale-[0.98] transition disabled:opacity-50"
+          className="w-full sm:w-auto min-h-[42px] sm:min-h-0 sm:h-10 flex items-center justify-center gap-2 px-5 text-xs sm:text-sm font-bold rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white shadow-md shadow-emerald-600/20 active:scale-[0.98] transition disabled:opacity-50"
           title="Download styled .xlsx file matching Book.xlsx"
         >
           <FileSpreadsheet className="w-4 h-4" />
@@ -149,7 +149,7 @@ export const ExportToolbar: React.FC<ExportToolbarProps> = ({
           <button
             type="button"
             onClick={() => setIsClearConfirmOpen(true)}
-            className="w-full sm:w-auto h-10 px-3 flex items-center justify-center gap-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 sm:border-transparent rounded-xl transition text-xs font-semibold"
+            className="w-full sm:w-auto min-h-[42px] sm:min-h-0 sm:h-10 px-3 flex items-center justify-center gap-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 border border-slate-200 sm:border-transparent rounded-xl transition text-xs font-semibold"
             title="Clear all results"
           >
             <Trash2 className="w-4 h-4" />

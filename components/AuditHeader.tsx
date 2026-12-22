@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Settings, ShieldCheck, Globe, Calendar, User, Layers, ChevronDown, ChevronUp, Key, History, Menu, X } from 'lucide-react';
 import { ReportMetadata } from '@/lib/types';
 
@@ -27,8 +27,43 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
 }) => {
   const [isMetaExpanded, setIsMetaExpanded] = useState(false);
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isHeaderVisible, setIsHeaderVisible] = useState(true);
+  const lastScrollYRef = useRef(0);
 
   const hasKeyConfigured = Boolean(apiKey.trim()) || hasServerApiKey;
+
+  useEffect(() => {
+    if (isMobileMenuOpen || isMetaExpanded) {
+      setIsHeaderVisible(true);
+      return;
+    }
+
+    let rafId: number | null = null;
+    lastScrollYRef.current = Math.max(0, window.scrollY);
+
+    const handleScroll = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        const currentY = Math.max(0, window.scrollY);
+        const delta = currentY - lastScrollYRef.current;
+
+        if (currentY < 80) {
+          setIsHeaderVisible(true);
+          lastScrollYRef.current = currentY;
+        } else if (Math.abs(delta) >= 8) {
+          setIsHeaderVisible(delta < 0);
+          lastScrollYRef.current = currentY;
+        }
+        rafId = null;
+      });
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [isMobileMenuOpen, isMetaExpanded]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !isMobileMenuOpen) return;
@@ -64,7 +99,11 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
           aria-hidden="true"
         />
       )}
-      <header className="sticky top-0 z-40 md:max-h-[100dvh] md:flex md:flex-col bg-slate-900/95 backdrop-blur-md border-b border-slate-800 text-white shadow-xl">
+      <header
+        className={`sticky top-0 z-40 md:max-h-[100dvh] md:flex md:flex-col bg-slate-900/95 backdrop-blur-md border-b border-slate-800 text-white shadow-xl transition-transform duration-300 ease-out will-change-transform ${
+          isHeaderVisible ? 'translate-y-0' : '-translate-y-full'
+        }`}
+      >
       <div className="relative max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-2.5 sm:py-4 md:flex md:flex-col md:min-h-0 md:max-h-[100dvh]">
         {/* Top bar with branding */}
         <div

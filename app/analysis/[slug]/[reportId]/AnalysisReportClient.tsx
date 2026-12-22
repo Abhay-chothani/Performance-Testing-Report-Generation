@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -125,6 +125,36 @@ export const AnalysisReportClient: React.FC<AnalysisReportClientProps> = ({
   const [isRateLimited, setIsRateLimited] = useState(false);
   const [apiKey, setApiKey] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
+  const [isHeaderVisible, setIsHeaderVisible] = useState(true);
+  const lastScrollYRef = useRef(0);
+
+  useEffect(() => {
+    let rafId: number | null = null;
+    lastScrollYRef.current = Math.max(0, window.scrollY);
+
+    const handleScroll = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        const currentY = Math.max(0, window.scrollY);
+        const delta = currentY - lastScrollYRef.current;
+
+        if (currentY < 80) {
+          setIsHeaderVisible(true);
+          lastScrollYRef.current = currentY;
+        } else if (Math.abs(delta) >= 8) {
+          setIsHeaderVisible(delta < 0);
+          lastScrollYRef.current = currentY;
+        }
+        rafId = null;
+      });
+    };
+
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', handleScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -303,7 +333,11 @@ export const AnalysisReportClient: React.FC<AnalysisReportClientProps> = ({
   return (
     <div className="min-h-screen bg-slate-100 text-slate-900">
       {/* Top Bar */}
-      <header className="sticky top-0 z-40 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 text-white shadow-lg">
+      <header
+        className={`sticky top-0 z-40 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 text-white shadow-lg transition-transform duration-300 ease-out will-change-transform ${
+          isHeaderVisible ? 'translate-y-0' : '-translate-y-full'
+        }`}
+      >
         <div className="max-w-5xl mx-auto px-3 sm:px-6 py-2.5 sm:py-3 flex flex-col md:flex-row md:items-center justify-between gap-2.5 md:gap-3">
           <div className="flex items-center justify-between md:justify-start gap-2.5 min-w-0">
             <Link

@@ -1,15 +1,12 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Settings, ShieldCheck, Globe, Calendar, User, Layers, ChevronDown, ChevronUp, Key, History, Menu, X } from 'lucide-react';
+import { Settings, ShieldCheck, Globe, Calendar, User, Layers, ChevronDown, ChevronUp, History, Menu, X } from 'lucide-react';
 import { ReportMetadata } from '@/lib/types';
 
 interface AuditHeaderProps {
   metadata: ReportMetadata;
   onMetadataChange: (newMeta: ReportMetadata) => void;
-  apiKey: string;
-  onApiKeyChange: (key: string) => void;
-  hasServerApiKey?: boolean;
   onOpenSchedule?: () => void;
   onOpenHistory?: () => void;
   historyCount?: number;
@@ -18,9 +15,6 @@ interface AuditHeaderProps {
 export const AuditHeader: React.FC<AuditHeaderProps> = ({
   metadata,
   onMetadataChange,
-  apiKey,
-  onApiKeyChange,
-  hasServerApiKey = false,
   onOpenSchedule,
   onOpenHistory,
   historyCount = 0,
@@ -29,8 +23,6 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [isHeaderVisible, setIsHeaderVisible] = useState(true);
   const lastScrollYRef = useRef(0);
-
-  const hasKeyConfigured = Boolean(apiKey.trim()) || hasServerApiKey;
 
   useEffect(() => {
     if (isMobileMenuOpen || isMetaExpanded) {
@@ -144,12 +136,6 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
               className="relative inline-flex items-center justify-center w-10 h-10 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 transition shadow-sm"
             >
               {isMobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-              <span
-                className={`absolute top-2 right-2 w-2 h-2 rounded-full ${
-                  hasKeyConfigured ? 'bg-emerald-400' : 'bg-amber-400'
-                }`}
-                aria-hidden="true"
-              />
             </button>
           </div>
 
@@ -207,20 +193,7 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
               className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition shadow-sm whitespace-nowrap"
             >
               <Settings className="w-3.5 h-3.5 text-teal-400" />
-              <span>Report Header &amp; API Key</span>
-              {apiKey.trim() ? (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                  Key Set
-                </span>
-              ) : hasServerApiKey ? (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                  Server Key Active
-                </span>
-              ) : (
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                  No Key
-                </span>
-              )}
+              <span>Report Header</span>
               {isMetaExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
             </button>
           </div>
@@ -274,22 +247,9 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
             >
               <span className="flex items-center gap-2 min-w-0">
                 <Settings className="w-4 h-4 text-teal-400 shrink-0" />
-                <span className="truncate">Report Header &amp; API Key</span>
+                <span className="truncate">Report Header</span>
               </span>
               <span className="flex items-center gap-1.5 shrink-0">
-                {apiKey.trim() ? (
-                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                    Key Set
-                  </span>
-                ) : hasServerApiKey ? (
-                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                    Server Key Active
-                  </span>
-                ) : (
-                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                    No Key
-                  </span>
-                )}
                 {isMetaExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
               </span>
             </button>
@@ -305,23 +265,26 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
           </div>
         )}
 
-        {/* Collapsible / Expandable Metadata Inputs (Rows 1-5 of Excel + API Key) */}
+        {/* Collapsible / Expandable Metadata Inputs (Rows 1-5 of Excel) */}
         {isMetaExpanded && (
-          <div className="mt-4 pt-4 border-t border-slate-800/80 animate-in slide-in-from-top-2 duration-200">
-            <div className="bg-slate-950/80 p-4 rounded-xl border border-slate-800">
-              <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
+          <div className="mt-3 animate-in slide-in-from-top-2 duration-200">
+            <div className="bg-slate-950/80 p-4 sm:p-5 rounded-xl border border-slate-800">
+              <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
                 <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-300">
-                    Excel Spreadsheet Header Metadata (Rows 1–5 in Book.xlsx)
+                  <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-200">
+                    Report Header Metadata
                   </h2>
                 </div>
+                <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-slate-800/90 text-slate-400 border border-slate-700/80">
+                  Book.xlsx · Rows 1–5
+                </span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 mb-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3.5">
                 {/* Site Name */}
                 <div>
-                  <label className="flex items-center gap-1.5 text-xs text-slate-400 mb-1">
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-slate-400 mb-1.5">
                     <Layers className="w-3.5 h-3.5 text-slate-500" /> Site Name
                   </label>
                   <input
@@ -329,13 +292,13 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
                     value={metadata.siteName}
                     onChange={(e) => updateField('siteName', e.target.value)}
                     placeholder="e.g. Giriraj Digital"
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-base sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    className="w-full min-h-[38px] bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-2 text-base sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition"
                   />
                 </div>
 
                 {/* Site URL */}
                 <div>
-                  <label className="flex items-center gap-1.5 text-xs text-slate-400 mb-1">
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-slate-400 mb-1.5">
                     <Globe className="w-3.5 h-3.5 text-slate-500" /> Site URL
                   </label>
                   <input
@@ -343,13 +306,13 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
                     value={metadata.siteUrl}
                     onChange={(e) => updateField('siteUrl', e.target.value)}
                     placeholder="e.g. https://www.girirajdigital.com/"
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-base sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    className="w-full min-h-[38px] bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-2 text-base sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition"
                   />
                 </div>
 
                 {/* Environment */}
                 <div>
-                  <label className="flex items-center gap-1.5 text-xs text-slate-400 mb-1">
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-slate-400 mb-1.5">
                     <ShieldCheck className="w-3.5 h-3.5 text-slate-500" /> Environment
                   </label>
                   <input
@@ -357,13 +320,13 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
                     value={metadata.environment}
                     onChange={(e) => updateField('environment', e.target.value)}
                     placeholder="e.g. Live / Staging / UAT"
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-base sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    className="w-full min-h-[38px] bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-2 text-base sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition"
                   />
                 </div>
 
                 {/* Created By */}
                 <div>
-                  <label className="flex items-center gap-1.5 text-xs text-slate-400 mb-1">
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-slate-400 mb-1.5">
                     <User className="w-3.5 h-3.5 text-slate-500" /> Created By
                   </label>
                   <input
@@ -371,45 +334,8 @@ export const AuditHeader: React.FC<AuditHeaderProps> = ({
                     value={metadata.createdBy}
                     onChange={(e) => updateField('createdBy', e.target.value)}
                     placeholder="e.g. Abhay Chothani"
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-base sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+                    className="w-full min-h-[38px] bg-slate-900 border border-slate-700/80 rounded-lg px-3 py-2 text-base sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition"
                   />
-                </div>
-              </div>
-
-              {/* Optional PageSpeed API Key */}
-              <div className="pt-3 border-t border-slate-800 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-                <div className="w-full sm:max-w-md">
-                  <label className="flex items-center gap-1.5 text-xs text-slate-400 mb-1">
-                    <Key className="w-3.5 h-3.5 text-amber-400" /> Optional Google PageSpeed API Key
-                  </label>
-                  <input
-                    type="password"
-                    value={apiKey}
-                    onChange={(e) => onApiKeyChange(e.target.value)}
-                    placeholder={
-                      hasServerApiKey
-                        ? 'Server environment key active (enter a key here only to override it)'
-                        : 'Optional: Enter Google API key for higher rate limits (works without key)'
-                    }
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-base sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 font-mono"
-                  />
-                </div>
-                <div className="text-[11px] text-slate-400 self-start sm:self-end">
-                  {hasServerApiKey && !apiKey.trim() ? (
-                    <span>✅ Server-configured Google PageSpeed API Key is active for all audits.</span>
-                  ) : (
-                    <>
-                      🛡️ Without a key, Google enforces a strict shared IP quota (429).{' '}
-                      <a
-                        href="https://developers.google.com/speed/docs/insights/v5/get-started"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-emerald-400 hover:underline font-medium"
-                      >
-                        Get free API key (25,000/day) ↗
-                      </a>
-                    </>
-                  )}
                 </div>
               </div>
             </div>

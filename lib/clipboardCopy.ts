@@ -2,6 +2,32 @@ import { PageAuditItem, ReportMetadata } from './types';
 import { getItemAbsoluteReportUrl } from './reportUrl';
 import { resolveDisplayPageName } from './pageName';
 
+function escapeHtml(value: string | number | null | undefined): string {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function escapeTsvCell(value: string | number | null | undefined): string {
+  return String(value ?? '')
+    .replace(/[\t\r\n]+/g, ' ')
+    .trim();
+}
+
+function renderSafeHtmlLink(rawUrl: string | null | undefined, label?: string): string {
+  const trimmed = (rawUrl || '').trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) {
+    const safeHref = escapeHtml(trimmed);
+    const safeLabel = escapeHtml(label ?? trimmed);
+    return `<a href="${safeHref}">${safeLabel}</a>`;
+  }
+  return escapeHtml(label ?? trimmed);
+}
+
 function getScoreInlineStyle(score: number | null): string {
   if (score === null || score === undefined) return '';
   if (score >= 90) return 'background-color: #38761D; color: #FFFFFF; font-weight: bold; text-align: center;';
@@ -25,17 +51,18 @@ export async function copyForGoogleSheets(
   const headerBg = 'background-color: #B7E1CD; font-weight: bold; border: 1px solid #000000; padding: 6px 10px;';
   const metaBg = 'background-color: #B7E1CD; border: 1px solid #000000; padding: 4px 8px;';
   const cellBorder = 'border: 1px solid #000000; padding: 4px 8px;';
+  const createdDate = metadata.createdDate || new Date().toISOString().split('T')[0];
 
   // Build HTML table for rich clipboard copy
   let html = `<table style="border-collapse: collapse; font-family: Calibri, Arial, sans-serif; font-size: 11pt;">`;
 
   // Metadata block
   html += `
-    <tr><td style="${headerBg}">Site Name</td><td style="${metaBg}">${metadata.siteName || ''}</td></tr>
-    <tr><td style="${headerBg}">Site URL</td><td style="${metaBg}"><a href="${metadata.siteUrl}">${metadata.siteUrl || ''}</a></td></tr>
-    <tr><td style="${headerBg}">Environment</td><td style="${metaBg}">${metadata.environment || 'Live'}</td></tr>
-    <tr><td style="${headerBg}">Created By</td><td style="${metaBg}">${metadata.createdBy || ''}</td></tr>
-    <tr><td style="${headerBg}">Created Date</td><td style="${metaBg}">${metadata.createdDate || new Date().toISOString().split('T')[0]}</td></tr>
+    <tr><td style="${headerBg}">Site Name</td><td style="${metaBg}">${escapeHtml(metadata.siteName)}</td></tr>
+    <tr><td style="${headerBg}">Site URL</td><td style="${metaBg}">${renderSafeHtmlLink(metadata.siteUrl)}</td></tr>
+    <tr><td style="${headerBg}">Environment</td><td style="${metaBg}">${escapeHtml(metadata.environment || 'Live')}</td></tr>
+    <tr><td style="${headerBg}">Created By</td><td style="${metaBg}">${escapeHtml(metadata.createdBy)}</td></tr>
+    <tr><td style="${headerBg}">Created Date</td><td style="${metaBg}">${escapeHtml(createdDate)}</td></tr>
     <tr><td colspan="12" style="height: 18px;"></td></tr>
   `;
 
@@ -65,34 +92,35 @@ export async function copyForGoogleSheets(
     const dImgbb = sanitizeScreenshotLink(item.desktop.imgbbUrl || item.desktop.screenshotUrl, isDesktopDone);
     const mReport = isMobileDone ? getItemAbsoluteReportUrl(item, 'mobile') : '';
     const dReport = isDesktopDone ? getItemAbsoluteReportUrl(item, 'desktop') : '';
+    const displayPageName = resolveDisplayPageName(item.pageName, item.pageUrl);
 
     // Mobile row
     html += `
       <tr>
-        <td style="${cellBorder} text-align: center;">${item.srNoMobile}</td>
-        <td rowspan="2" style="${cellBorder} vertical-align: middle;">${resolveDisplayPageName(item.pageName, item.pageUrl)}</td>
-        <td rowspan="2" style="${cellBorder} vertical-align: middle;"><a href="${item.pageUrl}">${item.pageUrl}</a></td>
+        <td style="${cellBorder} text-align: center;">${escapeHtml(item.srNoMobile)}</td>
+        <td rowspan="2" style="${cellBorder} vertical-align: middle;">${escapeHtml(displayPageName)}</td>
+        <td rowspan="2" style="${cellBorder} vertical-align: middle;">${renderSafeHtmlLink(item.pageUrl)}</td>
         <td style="${cellBorder} text-align: center;">Mobile</td>
-        <td style="${cellBorder} ${getScoreInlineStyle(item.mobile.performance)}">${item.mobile.performance ?? ''}</td>
-        <td style="${cellBorder} ${getScoreInlineStyle(item.mobile.accessibility)}">${item.mobile.accessibility ?? ''}</td>
-        <td style="${cellBorder} ${getScoreInlineStyle(item.mobile.bestPractices)}">${item.mobile.bestPractices ?? ''}</td>
-        <td style="${cellBorder} ${getScoreInlineStyle(item.mobile.seo)}">${item.mobile.seo ?? ''}</td>
-        <td style="${cellBorder} text-align: right;">${item.mobile.totalBlockingTime ?? ''}</td>
-        <td style="${cellBorder}">${mImgbb ? (mImgbb.startsWith('http') ? `<a href="${mImgbb}">${mImgbb}</a>` : mImgbb) : ''}</td>
-        <td style="${cellBorder}">${mReport ? `<a href="${mReport}">${mReport}</a>` : ''}</td>
-        <td style="${cellBorder}">${item.mobile.comment || ''}</td>
+        <td style="${cellBorder} ${getScoreInlineStyle(item.mobile.performance)}">${escapeHtml(item.mobile.performance)}</td>
+        <td style="${cellBorder} ${getScoreInlineStyle(item.mobile.accessibility)}">${escapeHtml(item.mobile.accessibility)}</td>
+        <td style="${cellBorder} ${getScoreInlineStyle(item.mobile.bestPractices)}">${escapeHtml(item.mobile.bestPractices)}</td>
+        <td style="${cellBorder} ${getScoreInlineStyle(item.mobile.seo)}">${escapeHtml(item.mobile.seo)}</td>
+        <td style="${cellBorder} text-align: right;">${escapeHtml(item.mobile.totalBlockingTime)}</td>
+        <td style="${cellBorder}">${renderSafeHtmlLink(mImgbb)}</td>
+        <td style="${cellBorder}">${renderSafeHtmlLink(mReport)}</td>
+        <td style="${cellBorder}">${escapeHtml(item.mobile.comment)}</td>
       </tr>
       <tr>
-        <td style="${cellBorder} text-align: center;">${item.srNoDesktop}</td>
+        <td style="${cellBorder} text-align: center;">${escapeHtml(item.srNoDesktop)}</td>
         <td style="${cellBorder} text-align: center;">Desktop</td>
-        <td style="${cellBorder} ${getScoreInlineStyle(item.desktop.performance)}">${item.desktop.performance ?? ''}</td>
-        <td style="${cellBorder} ${getScoreInlineStyle(item.desktop.accessibility)}">${item.desktop.accessibility ?? ''}</td>
-        <td style="${cellBorder} ${getScoreInlineStyle(item.desktop.bestPractices)}">${item.desktop.bestPractices ?? ''}</td>
-        <td style="${cellBorder} ${getScoreInlineStyle(item.desktop.seo)}">${item.desktop.seo ?? ''}</td>
-        <td style="${cellBorder} text-align: right;">${item.desktop.totalBlockingTime ?? ''}</td>
-        <td style="${cellBorder}">${dImgbb ? (dImgbb.startsWith('http') ? `<a href="${dImgbb}">${dImgbb}</a>` : dImgbb) : ''}</td>
-        <td style="${cellBorder}">${dReport ? `<a href="${dReport}">${dReport}</a>` : ''}</td>
-        <td style="${cellBorder}">${item.desktop.comment || ''}</td>
+        <td style="${cellBorder} ${getScoreInlineStyle(item.desktop.performance)}">${escapeHtml(item.desktop.performance)}</td>
+        <td style="${cellBorder} ${getScoreInlineStyle(item.desktop.accessibility)}">${escapeHtml(item.desktop.accessibility)}</td>
+        <td style="${cellBorder} ${getScoreInlineStyle(item.desktop.bestPractices)}">${escapeHtml(item.desktop.bestPractices)}</td>
+        <td style="${cellBorder} ${getScoreInlineStyle(item.desktop.seo)}">${escapeHtml(item.desktop.seo)}</td>
+        <td style="${cellBorder} text-align: right;">${escapeHtml(item.desktop.totalBlockingTime)}</td>
+        <td style="${cellBorder}">${renderSafeHtmlLink(dImgbb)}</td>
+        <td style="${cellBorder}">${renderSafeHtmlLink(dReport)}</td>
+        <td style="${cellBorder}">${escapeHtml(item.desktop.comment)}</td>
       </tr>
     `;
   });
@@ -101,11 +129,11 @@ export async function copyForGoogleSheets(
 
   // Build TSV plain text
   const tsvLines: string[] = [
-    `Site Name\t${metadata.siteName || ''}`,
-    `Site URL\t${metadata.siteUrl || ''}`,
-    `Environment\t${metadata.environment || 'Live'}`,
-    `Created By\t${metadata.createdBy || ''}`,
-    `Created Date\t${metadata.createdDate || new Date().toISOString().split('T')[0]}`,
+    `Site Name\t${escapeTsvCell(metadata.siteName)}`,
+    `Site URL\t${escapeTsvCell(metadata.siteUrl)}`,
+    `Environment\t${escapeTsvCell(metadata.environment || 'Live')}`,
+    `Created By\t${escapeTsvCell(metadata.createdBy)}`,
+    `Created Date\t${escapeTsvCell(createdDate)}`,
     '',
     [
       'Sr. No.',
@@ -145,7 +173,9 @@ export async function copyForGoogleSheets(
         mImgbb,
         mReport,
         item.mobile.comment ?? '',
-      ].join('\t')
+      ]
+        .map(escapeTsvCell)
+        .join('\t')
     );
     tsvLines.push(
       [
@@ -161,7 +191,9 @@ export async function copyForGoogleSheets(
         dImgbb,
         dReport,
         item.desktop.comment ?? '',
-      ].join('\t')
+      ]
+        .map(escapeTsvCell)
+        .join('\t')
     );
   });
 

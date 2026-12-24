@@ -51,6 +51,10 @@ export async function DELETE(
 ) {
   try {
     const reportId = params.id;
+    const existing = getAllReports().some((r) => r.id === reportId);
+    if (!existing) {
+      return NextResponse.json({ error: 'Report not found' }, { status: 404 });
+    }
     const updated = deleteReport(reportId);
     return NextResponse.json({ success: true, reports: updated });
   } catch (error: unknown) {

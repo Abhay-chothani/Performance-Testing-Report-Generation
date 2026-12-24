@@ -15,9 +15,12 @@ import {
   Bell,
   Plus,
   Trash2,
+  Zap,
 } from 'lucide-react';
 import { MonthlySchedule, DayOfMonthOption, SavedReportSnapshot } from '@/lib/types';
 import { CustomSelect, CustomSelectOption } from './CustomSelect';
+import { CustomTimePicker } from './CustomTimePicker';
+import { useToast } from './ToastProvider';
 
 interface MonthlyScheduleModalProps {
   isOpen: boolean;
@@ -25,6 +28,7 @@ interface MonthlyScheduleModalProps {
   currentUrls: string[];
   apiKey?: string;
   onReportGenerated?: (snapshot: SavedReportSnapshot) => void;
+  onRunLive?: (schedule: MonthlySchedule) => void;
 }
 
 export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
@@ -33,11 +37,13 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
   currentUrls,
   apiKey,
   onReportGenerated,
+  onRunLive,
 }) => {
   const [schedules, setSchedules] = useState<MonthlySchedule[]>([]);
   const [selectedScheduleId, setSelectedScheduleId] = useState<string>('');
   const [name, setName] = useState('Giriraj Digital Monthly QA');
   const [urlsText, setUrlsText] = useState('');
+  const [concurrency, setConcurrency] = useState<number>(2);
   const [dayOfMonth, setDayOfMonth] = useState<DayOfMonthOption>(1);
   const [timeOfDay, setTimeOfDay] = useState('09:00');
   const [status, setStatus] = useState<'active' | 'paused'>('active');
@@ -48,6 +54,7 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [isRunningNow, setIsRunningNow] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const { showToast } = useToast();
 
   // Load schedules from API when modal opens
   useEffect(() => {
@@ -64,6 +71,7 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
           setSelectedScheduleId(first.id);
           setName(first.name);
           setUrlsText(first.urls.join('\n'));
+          setConcurrency(Math.min(5, Math.max(1, Number(first.concurrency) || 2)));
           setDayOfMonth(first.dayOfMonth);
           setTimeOfDay(first.timeOfDay || '09:00');
           setStatus(first.status);
@@ -84,6 +92,18 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const handleSelectSchedule = (id: string) => {
@@ -92,6 +112,7 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
     setSelectedScheduleId(s.id);
     setName(s.name);
     setUrlsText(s.urls.join('\n'));
+    setConcurrency(Math.min(5, Math.max(1, Number(s.concurrency) || 2)));
     setDayOfMonth(s.dayOfMonth);
     setTimeOfDay(s.timeOfDay || '09:00');
     setStatus(s.status);
@@ -125,6 +146,7 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
       id: newId,
       name: name.trim(),
       urls,
+      concurrency: Math.min(5, Math.max(1, concurrency)),
       dayOfMonth,
       timeOfDay,
       timezone: 'Asia/Kolkata (IST)',
@@ -160,6 +182,7 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
     setSelectedScheduleId('');
     setName('');
     setUrlsText(currentUrls.join('\n'));
+    setConcurrency(2);
     setDayOfMonth(1);
     setTimeOfDay('09:00');
     setStatus('active');
@@ -198,13 +221,11 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
       return;
     }
 
-    setIsRunningNow(true);
-    setMessage({ type: 'success', text: `Running parallel audit on ${urls.length} URLs right now...` });
-
     const scheduleData: MonthlySchedule = {
       id: selectedScheduleId || 'schedule_temp',
       name: name.trim() || 'Giriraj Digital Monthly QA',
       urls,
+      concurrency: Math.min(5, Math.max(1, concurrency)),
       dayOfMonth,
       timeOfDay,
       timezone: 'Asia/Kolkata (IST)',
@@ -214,6 +235,16 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
+
+    if (onRunLive) {
+      setMessage(null);
+      onClose();
+      onRunLive(scheduleData);
+      return;
+    }
+
+    setIsRunningNow(true);
+    setMessage({ type: 'success', text: `Running parallel audit on ${urls.length} URLs right now...` });
 
     try {
       const res = await fetch('/api/schedules/run-now', {
@@ -228,13 +259,17 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Execution failed');
 
-      setMessage({
+      setMessage(null);
+      showToast({
         type: 'success',
-        text: `Successfully executed audit! Report generated with ${data.report?.totalUrls || urls.length} URLs.`,
+        title: 'Scheduled Audit Complete',
+        message: `Generated report with ${data.report?.totalUrls || urls.length} URL(s). Loaded on the main page.`,
       });
 
       if (onReportGenerated && data.report) {
         onReportGenerated(data.report);
+      } else {
+        onClose();
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Execution error';
@@ -258,16 +293,6 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
       label: `${getDayLabel(d)} of month`,
     })),
     { value: 'last', label: 'Last day of month' },
-  ];
-
-  const timeOptions: CustomSelectOption<string>[] = [
-    { value: '06:00', label: '06:00 AM IST' },
-    { value: '09:00', label: '09:00 AM IST (Default)' },
-    { value: '12:00', label: '12:00 PM IST' },
-    { value: '15:00', label: '03:00 PM IST' },
-    { value: '18:00', label: '06:00 PM IST' },
-    { value: '21:00', label: '09:00 PM IST' },
-    { value: '00:00', label: '12:00 AM IST (Midnight)' },
   ];
 
   return (
@@ -341,8 +366,8 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
                     })),
                     ...(selectedScheduleId === '' ? [{ value: '__new__', label: 'New Unsaved Schedule' }] : []),
                   ]}
-                  className="flex-1"
-                  triggerClassName="w-full"
+                  className="flex-1 min-w-0 !w-full"
+                  triggerClassName="!w-full min-w-0"
                   ariaLabel="Select Schedule"
                 />
               ) : (
@@ -384,8 +409,8 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
             />
           </div>
 
-          {/* Schedule Picker Row: Day of Month, Time of Day, Status */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200">
+          {/* Schedule Picker Row: Day of Month, Time of Day, Concurrency, Status */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200">
             {/* Day of Month */}
             <div>
               <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5 mb-1.5">
@@ -396,8 +421,8 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
                 value={dayOfMonth === 'last' ? 'last' : String(dayOfMonth)}
                 onChange={(val) => setDayOfMonth(val === 'last' ? 'last' : Number(val))}
                 options={dayOptions}
-                className="w-full sm:w-full"
-                triggerClassName="w-full sm:w-full"
+                className="!w-full min-w-0"
+                triggerClassName="!w-full min-w-0"
                 ariaLabel="Day of Month"
               />
             </div>
@@ -408,13 +433,31 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
                 <Clock className="w-3.5 h-3.5 text-slate-500" />
                 <span>Time of Day (IST)</span>
               </label>
-              <CustomSelect<string>
+              <CustomTimePicker
                 value={timeOfDay}
                 onChange={setTimeOfDay}
-                options={timeOptions}
-                className="w-full sm:w-full"
-                triggerClassName="w-full sm:w-full"
-                ariaLabel="Time of Day"
+                ariaLabel="Time of Day (IST)"
+              />
+            </div>
+
+            {/* Concurrency */}
+            <div>
+              <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5 mb-1.5">
+                <Zap className="w-3.5 h-3.5 text-slate-500" />
+                <span>Concurrency</span>
+              </label>
+              <CustomSelect<string>
+                value={String(concurrency)}
+                onChange={(val) => setConcurrency(Math.min(5, Math.max(1, Number(val) || 2)))}
+                options={[
+                  { value: '1', label: '1 Sequential (Safest)' },
+                  { value: '2', label: '2 Parallel (Recommended)' },
+                  { value: '3', label: '3 Parallel (Fast)' },
+                  { value: '5', label: '5 Parallel (Max Speed)' },
+                ]}
+                className="!w-full min-w-0"
+                triggerClassName="!w-full min-w-0"
+                ariaLabel="Schedule Concurrency"
               />
             </div>
 
@@ -494,6 +537,9 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
                   placeholder="qa-team@girirajdigital.com"
                   className="w-full px-3 py-1.5 text-base sm:text-sm border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:border-emerald-500"
                 />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Sends a summary email with .xlsx report via Resend when complete.
+                </p>
               </div>
 
               <div>
@@ -508,6 +554,9 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
                   placeholder="https://hooks.slack.com/services/..."
                   className="w-full px-3 py-1.5 text-base sm:text-sm border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:border-emerald-500"
                 />
+                <p className="mt-1 text-[11px] text-slate-400">
+                  Optional Slack, Teams, Zapier, or n8n URL to receive a JSON POST summary.
+                </p>
               </div>
             </div>
           </div>
@@ -516,7 +565,7 @@ export const MonthlyScheduleModal: React.FC<MonthlyScheduleModalProps> = ({
         {/* Footer Actions */}
         <div className="bg-slate-50 p-4 border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 shrink-0">
           <div className="text-[11px] text-slate-500 font-mono text-center sm:text-left">
-            Vercel Daily Cron: <code className="bg-slate-200 px-1.5 py-0.5 rounded text-slate-700">0 0 * * *</code> (05:30 IST)
+            Cron: <code className="bg-slate-200 px-1.5 py-0.5 rounded text-slate-700">*/15 * * * *</code> (every 15 min, IST)
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 w-full sm:w-auto">

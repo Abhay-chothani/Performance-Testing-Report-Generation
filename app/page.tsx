@@ -16,6 +16,7 @@ import {
   BatchProgress,
   ScreenType,
   SavedReportSnapshot,
+  MonthlySchedule,
 } from '@/lib/types';
 import { runWorkerPool } from '@/lib/concurrencyQueue';
 import {
@@ -248,7 +249,14 @@ export default function HomePage() {
   };
 
   // Run Batch PageSpeed Audit with Concurrent Worker Pool & Live Independent Updates
-  const handleRunAudit = async (urls: string[]) => {
+  const handleRunAudit = async (
+    urls: string[],
+    options?: {
+      concurrencyOverride?: number;
+      scheduleForNotify?: MonthlySchedule;
+      siteNameOverride?: string;
+    }
+  ) => {
     if (urls.length === 0 || isAuditing) return;
 
     auditAbortControllerRef.current?.abort('Superseded by new audit');
@@ -344,7 +352,7 @@ export default function HomePage() {
 
     // Run Concurrent Worker Pool: 1 URL per worker (Mobile -> 1.5s -> Desktop),
     // 2.5s staggered worker starts (workerIndex * 2500ms), 1-1.5s cooldown between URLs, capped at 5
-    const cappedConcurrency = Math.min(5, Math.max(1, concurrency));
+    const cappedConcurrency = Math.min(5, Math.max(1, options?.concurrencyOverride ?? concurrency));
     await runWorkerPool<string, PageAuditItem>({
       items: urls,
       concurrency: cappedConcurrency,
@@ -571,7 +579,13 @@ export default function HomePage() {
       const now = new Date();
       const monthYear = `${now.toLocaleString('en-US', { month: 'long' })} ${now.getFullYear()}`;
       const derivedSiteUrl = metadata.siteUrl || urls[0] || '';
-      const siteLabel = metadata.siteName || 'PageSpeed Audit';
+      const siteLabel = options?.siteNameOverride || metadata.siteName || 'PageSpeed Audit';
+      const reportMetadata: ReportMetadata = {
+        ...metadata,
+        siteName: siteLabel,
+        siteUrl: derivedSiteUrl,
+        createdDate: now.toISOString().split('T')[0],
+      };
       try {
         const saveRes = await fetch('/api/reports', {
           method: 'POST',
@@ -580,11 +594,7 @@ export default function HomePage() {
             reportName: `${siteLabel} - ${monthYear}`,
             monthYear,
             runDate: now.toISOString(),
-            metadata: {
-              ...metadata,
-              siteUrl: derivedSiteUrl,
-              createdDate: now.toISOString().split('T')[0],
-            },
+            metadata: reportMetadata,
             items: finalItems,
           }),
         });
@@ -597,6 +607,25 @@ export default function HomePage() {
         }
       } catch (err) {
         console.warn('Failed to auto-save audit run to Monthly Report History:', err);
+      }
+
+      // If triggered from Monthly Schedule, fire optional Resend email (.xlsx attached) / Webhook
+      const notifySchedule = options?.scheduleForNotify;
+      if (
+        !cancelRequestedRef.current &&
+        notifySchedule &&
+        (notifySchedule.notificationEmail?.trim() || notifySchedule.webhookUrl?.trim())
+      ) {
+        fetch('/api/schedules/notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            schedule: notifySchedule,
+            items: finalItems,
+            metadata: reportMetadata,
+            runDate: now.toISOString(),
+          }),
+        }).catch((err) => console.warn('Failed to send scheduled audit notification:', err));
       }
     }
   };
@@ -894,6 +923,7 @@ export default function HomePage() {
   // When a report is generated via "Run Scheduled Audit Now"
   const handleReportGenerated = (snapshot: SavedReportSnapshot) => {
     setHistoryCount((prev) => prev + 1);
+    setIsScheduleModalOpen(false);
     handleViewHistoricalReport(snapshot);
   };
 
@@ -933,9 +963,6 @@ export default function HomePage() {
       <AuditHeader
         metadata={metadata}
         onMetadataChange={setMetadata}
-        apiKey={apiKey}
-        onApiKeyChange={handleApiKeyChange}
-        hasServerApiKey={hasServerApiKey}
         onOpenSchedule={() => setIsScheduleModalOpen(true)}
         onOpenHistory={() => setIsHistoryModalOpen(true)}
         historyCount={historyCount}
@@ -1091,6 +1118,22 @@ export default function HomePage() {
         currentUrls={extractedUrls}
         apiKey={apiKey}
         onReportGenerated={handleReportGenerated}
+        onRunLive={(schedule) => {
+          const nextConcurrency = Math.min(5, Math.max(1, Number(schedule.concurrency) || 2));
+          setUrlsText(schedule.urls.join('\n'));
+          setConcurrency(nextConcurrency);
+          setMetadata((prev) => ({
+            ...prev,
+            siteName: schedule.name || prev.siteName,
+            siteUrl: schedule.urls[0] || prev.siteUrl,
+          }));
+          setIsScheduleModalOpen(false);
+          void handleRunAudit(schedule.urls, {
+            concurrencyOverride: nextConcurrency,
+            scheduleForNotify: schedule,
+            siteNameOverride: schedule.name,
+          });
+        }}
       />
 
       {/* Monthly Report History Drawer/Modal */}

@@ -75,11 +75,17 @@ async function uploadBase64ToFreeimage(
       signal: controller.signal,
     });
 
-    const json = await res.json();
+    const rawText = await res.text();
+    let json: { status_code?: number; image?: { url?: string; display_url?: string; url_viewer?: string }; error?: { message?: string } } | null = null;
+    try {
+      json = JSON.parse(rawText);
+    } catch {
+      json = null;
+    }
     if (json && json.status_code === 200 && json.image) {
       const directUrl = json.image.url || json.image.display_url;
       const viewerUrl = json.image.url_viewer || directUrl;
-      if (directUrl && String(directUrl).startsWith('http')) {
+      if (directUrl && viewerUrl && String(directUrl).startsWith('http')) {
         return {
           success: true,
           url: directUrl,
@@ -173,21 +179,39 @@ export async function uploadBase64ToImgbb(
         timeoutId = undefined;
       }
 
-      const imgbbJson = await response.json();
+      const rawText = await response.text();
+      let imgbbJson: {
+        success?: boolean;
+        data?: { url_viewer?: string; url?: string };
+        error?: string | { message?: string };
+      } | null = null;
+      try {
+        imgbbJson = JSON.parse(rawText);
+      } catch {
+        imgbbJson = null;
+      }
 
       if (imgbbJson && imgbbJson.success === true && imgbbJson.data) {
-        const viewerUrl = imgbbJson.data.url_viewer || imgbbJson.data.url;
+        const viewerUrl = imgbbJson.data.url_viewer || imgbbJson.data.url || '';
         const directUrl = imgbbJson.data.url || viewerUrl;
-        return {
-          success: true,
-          url: directUrl,
-          urlViewer: viewerUrl,
-        };
+        if (directUrl && viewerUrl) {
+          return {
+            success: true,
+            url: directUrl,
+            urlViewer: viewerUrl,
+          };
+        }
       }
 
       lastImgbbError =
-        imgbbJson?.error?.message ||
-        (typeof imgbbJson?.error === 'string' ? imgbbJson.error : JSON.stringify(imgbbJson?.error)) ||
+        (typeof imgbbJson?.error === 'object' && imgbbJson.error !== null
+          ? imgbbJson.error.message
+          : undefined) ||
+        (typeof imgbbJson?.error === 'string'
+          ? imgbbJson.error
+          : imgbbJson?.error
+          ? JSON.stringify(imgbbJson.error)
+          : undefined) ||
         `ImgBB upload rejected with HTTP ${response.status}`;
 
       const lowerErr = lastImgbbError.toLowerCase();

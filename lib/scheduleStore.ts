@@ -180,13 +180,33 @@ export function getReportsWithTrends(): SavedReportSnapshot[] {
   });
 }
 
+function compactItemsForStorage(items: PageAuditItem[]): PageAuditItem[] {
+  return items.map((item) => {
+    const compactDevice = <T extends PageAuditItem['mobile'] | PageAuditItem['desktop']>(device: T): T => {
+      if (!device || !device.screenshotDataUri) return device;
+      const hasHostedUrl =
+        Boolean(device.directImageUrl?.startsWith('http')) ||
+        Boolean(device.imgbbUrl?.startsWith('http')) ||
+        Boolean(device.screenshotUrl?.startsWith('http'));
+      if (!hasHostedUrl) return device;
+      return { ...device, screenshotDataUri: null };
+    };
+    return {
+      ...item,
+      mobile: compactDevice(item.mobile),
+      desktop: compactDevice(item.desktop),
+    };
+  });
+}
+
 // Save Report Snapshot
 export function saveReportSnapshot(snapshot: Partial<SavedReportSnapshot> & { items: PageAuditItem[]; metadata: ReportMetadata }): SavedReportSnapshot {
   const dir = getStorageDir();
   const filePath = path.join(dir, REPORTS_FILE);
   const reports = getAllReports();
+  const compactedItems = compactItemsForStorage(snapshot.items);
 
-  const metrics = calculateSnapshotMetrics(snapshot.items);
+  const metrics = calculateSnapshotMetrics(compactedItems);
   const now = new Date();
   const runIso = snapshot.runDate || now.toISOString();
   const runDateObj = new Date(runIso);
@@ -196,9 +216,9 @@ export function saveReportSnapshot(snapshot: Partial<SavedReportSnapshot> & { it
   const monthYear = snapshot.monthYear || `${monthName} ${year}`;
   const timestampIso = now.toISOString();
 
-  const completedItemsCount = snapshot.items.filter((item) => item.status === 'completed').length;
+  const completedItemsCount = compactedItems.filter((item) => item.status === 'completed').length;
   const derivedStatus: SavedReportSnapshot['status'] =
-    completedItemsCount === snapshot.items.length
+    completedItemsCount === compactedItems.length
       ? 'completed'
       : completedItemsCount > 0
       ? 'partial'
@@ -217,7 +237,7 @@ export function saveReportSnapshot(snapshot: Partial<SavedReportSnapshot> & { it
     updatedAt: timestampIso,
     ...metrics,
     metadata: snapshot.metadata,
-    items: snapshot.items,
+    items: compactedItems,
     status: snapshot.status || derivedStatus,
   };
 
@@ -239,10 +259,11 @@ export function updateReportSnapshot(
   const idx = reports.findIndex((r) => r.id === reportId);
   if (idx === -1) return null;
 
-  const metrics = calculateSnapshotMetrics(items);
-  const completedItemsCount = items.filter((item) => item.status === 'completed').length;
+  const compactedItems = compactItemsForStorage(items);
+  const metrics = calculateSnapshotMetrics(compactedItems);
+  const completedItemsCount = compactedItems.filter((item) => item.status === 'completed').length;
   const status: SavedReportSnapshot['status'] =
-    completedItemsCount === items.length
+    completedItemsCount === compactedItems.length
       ? 'completed'
       : completedItemsCount > 0
       ? 'partial'
@@ -252,7 +273,7 @@ export function updateReportSnapshot(
     ...reports[idx],
     ...metrics,
     updatedAt: new Date().toISOString(),
-    items,
+    items: compactedItems,
     status,
   };
 

@@ -118,13 +118,13 @@ export function CustomSelect<T extends string | number = string>({
       {isOpen && (
         <div
           role="listbox"
-          className="absolute left-0 mt-1.5 min-w-full w-max max-w-[90vw] rounded-xl overflow-hidden border border-slate-200 bg-white shadow-xl py-1.5 z-30"
+          className="absolute left-0 right-0 mt-1.5 w-full rounded-xl overflow-hidden border border-slate-200 bg-white shadow-xl py-1.5 z-30"
         >
           <div
             ref={listRef}
             className="max-h-60 overflow-y-auto overscroll-contain px-1.5 [scrollbar-width:thin] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-slate-300"
           >
-            {options.map((opt, idx) => {
+            {options.map((opt) => {
               const isSelected = opt.value === value;
               return (
                 <button
@@ -137,7 +137,7 @@ export function CustomSelect<T extends string | number = string>({
                     onChange(opt.value);
                     setIsOpen(false);
                   }}
-                  className={`group relative w-full px-2.5 py-2 rounded-lg text-sm flex items-start justify-between gap-2.5 text-left transition-colors ${
+                  className={`relative w-full px-2.5 py-2 rounded-lg text-sm flex items-start justify-between gap-2.5 text-left transition-colors ${
                     isSelected
                       ? 'bg-indigo-50 text-indigo-700 font-semibold'
                       : 'text-slate-700 hover:bg-slate-50 hover:text-slate-900 font-medium'
@@ -147,14 +147,6 @@ export function CustomSelect<T extends string | number = string>({
                     {opt.label}
                   </span>
                   {isSelected && <Check className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />}
-                  <span
-                    role="tooltip"
-                    className={`pointer-events-none absolute left-2 ${
-                      idx === 0 ? 'top-full mt-1' : 'bottom-full mb-1'
-                    } z-40 w-max max-w-[80vw] rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white shadow-lg opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 whitespace-normal break-words`}
-                  >
-                    {opt.label}
-                  </span>
                 </button>
               );
             })}

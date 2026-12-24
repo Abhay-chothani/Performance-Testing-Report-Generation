@@ -213,8 +213,14 @@ export async function auditPageWithRetry(
         timeoutId = undefined;
       }
 
-      // Handle Vercel/gateway timeouts (HTTP 504/502/503) before parsing non-JSON HTML error bodies
-      if (res.status === 504 || res.status === 502 || res.status === 503) {
+      // Handle Vercel/Cloudflare gateway timeouts (HTTP 504/502/503/524/522) before parsing non-JSON HTML error bodies
+      if (
+        res.status === 504 ||
+        res.status === 502 ||
+        res.status === 503 ||
+        res.status === 524 ||
+        res.status === 522
+      ) {
         if (attempt < maxRetries) {
           forceSkipPlaywright = true;
           const backoff = 1500 * (attempt + 1) + Math.floor(Math.random() * 500);

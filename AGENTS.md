@@ -11,7 +11,7 @@ Project-level guide for AI coding agents working in this repository.
 On Windows PowerShell where `.ps1` execution policy may be restricted, **always use `.cmd` shims** and `;` (not `&&`):
 
 ```powershell
-# Dev server (port 3001)
+# Dev server (port 3002)
 npm.cmd run dev
 
 # Production build & start

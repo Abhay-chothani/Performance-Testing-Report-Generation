@@ -16,15 +16,15 @@ async function handleCronTrigger(req: NextRequest) {
   try {
     const cronSecret = process.env.CRON_SECRET?.trim();
     const authHeader = req.headers.get('authorization');
-    const isVercelCronHeader = Boolean(req.headers.get('x-vercel-cron'));
-    if (cronSecret && isVercelCronHeader && authHeader !== `Bearer ${cronSecret}`) {
+    if (cronSecret && authHeader !== `Bearer ${cronSecret}`) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
     const { searchParams } = new URL(req.url);
     const force = searchParams.get('force') === 'true';
     const targetScheduleId = searchParams.get('scheduleId');
-    const apiKey = searchParams.get('apiKey') || process.env.PAGESPEED_API_KEY;
+    const apiKey =
+      req.headers.get('x-pagespeed-api-key')?.trim() || process.env.PAGESPEED_API_KEY;
 
     // Determine current time in IST (UTC+5:30)
     const nowUtc = new Date();
@@ -61,15 +61,16 @@ async function handleCronTrigger(req: NextRequest) {
 
       if (!dayMatches) return false;
 
-      // Check time of day (e.g. "09:00"), OR match Vercel's daily 00:00 UTC (05:30 IST) cron
-      let scheduleHour = 9;
-      if (schedule.timeOfDay) {
-        const parts = schedule.timeOfDay.split(':');
-        const parsedHour = parseInt(parts[0], 10);
-        if (!Number.isNaN(parsedHour)) scheduleHour = parsedHour;
-      }
+      // Match scheduled IST hour + minute (lastRunAt guard above prevents duplicate runs on the same day)
+      const istMinutes = istHour * 60 + istTime.getUTCMinutes();
+      const parts = (schedule.timeOfDay || '09:00').split(':');
+      const parsedHour = parseInt(parts[0], 10);
+      const parsedMinute = parseInt(parts[1] || '0', 10);
+      const scheduleHour = Number.isNaN(parsedHour) ? 9 : Math.min(23, Math.max(0, parsedHour));
+      const scheduleMinute = Number.isNaN(parsedMinute) ? 0 : Math.min(59, Math.max(0, parsedMinute));
+      const scheduleMinutes = scheduleHour * 60 + scheduleMinute;
 
-      return istHour === scheduleHour || istHour === 5;
+      return istMinutes >= scheduleMinutes;
     });
 
     if (matchingSchedules.length === 0) {

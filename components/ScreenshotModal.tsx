@@ -30,14 +30,22 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
   const isMobile = screenType === 'Mobile';
 
   useEffect(() => {
-    if (isOpen) {
-      setIsZoomed(false);
-      if (scrollContainerRef.current) {
-        scrollContainerRef.current.scrollTop = 0;
-        scrollContainerRef.current.scrollLeft = 0;
-      }
+    if (!isOpen) return;
+    setIsZoomed(false);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+      scrollContainerRef.current.scrollLeft = 0;
     }
-  }, [isOpen, imgSrc]);
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, imgSrc, onClose]);
 
   if (!isOpen) return null;
 
@@ -45,6 +53,9 @@ export const ScreenshotModal: React.FC<ScreenshotModalProps> = ({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-2 sm:p-4 overflow-y-auto animate-in fade-in duration-200"
       onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={`${pageName} ${screenType} screenshot preview`}
     >
       <div
         className="relative bg-slate-900 border border-slate-700 text-white w-[95vw] sm:w-full max-w-4xl max-h-[92dvh] sm:max-h-[90dvh] flex flex-col overflow-hidden rounded-2xl p-4 sm:p-6 shadow-2xl"

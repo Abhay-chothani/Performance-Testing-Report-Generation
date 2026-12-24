@@ -1,0 +1,25 @@
+name: Monthly PageSpeed Audit Cron
+
+on:
+  schedule:
+    # Runs every 15 minutes so custom IST hour:minute schedules trigger accurately
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+jobs:
+  trigger-cron:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call Vercel cron endpoint
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SITE_URL: https://performance-testing-report-generation.vercel.app
+        run: |
+          if [ -n "$CRON_SECRET" ]; then
+            curl --fail-with-body -sS -X GET \
+              -H "Authorization: Bearer $CRON_SECRET" \
+              "$SITE_URL/api/cron/monthly-audit"
+          else
+            curl --fail-with-body -sS -X GET \
+              "$SITE_URL/api/cron/monthly-audit"
+          fi

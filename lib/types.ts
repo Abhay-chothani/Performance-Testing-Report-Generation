@@ -101,6 +101,7 @@ export interface MonthlySchedule {
   id: string;
   name: string;
   urls: string[];
+  concurrency?: number; // 1..5 parallel URLs (default: 2)
   dayOfMonth: DayOfMonthOption;
   timeOfDay: string; // e.g. "09:00"
   timezone: string; // e.g. "Asia/Kolkata (IST)"

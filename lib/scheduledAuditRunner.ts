@@ -3,6 +3,7 @@ import { runWorkerPool } from './concurrencyQueue';
 import { runPlaywrightLiveAudit } from './liveAuditor';
 import { runPageSpeedAudit, derivePageName } from './pagespeed';
 import { saveReportSnapshot, saveSchedule } from './scheduleStore';
+import { generateExcelWorkbook } from './excelExport';
 import {
   buildUnifiedPageSpeedReportUrl,
   buildDevicePageSpeedReportUrl,
@@ -112,11 +113,11 @@ async function auditUrlForSchedule(
       mobile: mOk
         ? {
             screenType: 'Mobile',
-            performance: mRes.metrics?.performance ?? 0,
-            accessibility: mRes.metrics?.accessibility ?? 0,
-            bestPractices: mRes.metrics?.bestPractices ?? 0,
-            seo: mRes.metrics?.seo ?? 0,
-            totalBlockingTime: mRes.metrics?.totalBlockingTime ?? 0,
+            performance: mRes.metrics?.performance ?? null,
+            accessibility: mRes.metrics?.accessibility ?? null,
+            bestPractices: mRes.metrics?.bestPractices ?? null,
+            seo: mRes.metrics?.seo ?? null,
+            totalBlockingTime: mRes.metrics?.totalBlockingTime ?? null,
             screenshotUrl: null,
             imgbbUrl: null,
             reportUrl: mReportUrl,
@@ -140,11 +141,11 @@ async function auditUrlForSchedule(
       desktop: dOk
         ? {
             screenType: 'Desktop',
-            performance: dRes.metrics?.performance ?? 0,
-            accessibility: dRes.metrics?.accessibility ?? 0,
-            bestPractices: dRes.metrics?.bestPractices ?? 0,
-            seo: dRes.metrics?.seo ?? 0,
-            totalBlockingTime: dRes.metrics?.totalBlockingTime ?? 0,
+            performance: dRes.metrics?.performance ?? null,
+            accessibility: dRes.metrics?.accessibility ?? null,
+            bestPractices: dRes.metrics?.bestPractices ?? null,
+            seo: dRes.metrics?.seo ?? null,
+            totalBlockingTime: dRes.metrics?.totalBlockingTime ?? null,
             screenshotUrl: null,
             imgbbUrl: null,
             reportUrl: dReportUrl,
@@ -214,8 +215,195 @@ async function auditUrlForSchedule(
 }
 
 /**
+ * Send optional Resend email (with styled .xlsx attachment) and SSRF-guarded webhook notification
+ * after a scheduled audit completes (used by both server cron and live home-page runs).
+ */
+export async function sendScheduleNotifications(params: {
+  schedule: MonthlySchedule;
+  items: PageAuditItem[];
+  metadata: ReportMetadata;
+  avgMobilePerformance: number;
+  avgDesktopPerformance: number;
+  snapshotStatus: SavedReportSnapshot['status'];
+  monthYear: string;
+  runDateIso: string;
+  reportDateStr: string;
+}): Promise<void> {
+  const {
+    schedule,
+    items,
+    metadata,
+    avgMobilePerformance,
+    avgDesktopPerformance,
+    snapshotStatus,
+    monthYear,
+    runDateIso,
+    reportDateStr,
+  } = params;
+
+  // Send optional Resend email notification
+  if (schedule.notificationEmail?.trim()) {
+    const resendApiKey = process.env.RESEND_API_KEY?.trim();
+    const fromAddress =
+      process.env.NOTIFICATION_FROM_EMAIL?.trim() || 'PageSpeed QA <onboarding@resend.dev>';
+
+    if (!resendApiKey) {
+      console.warn('[ScheduledAudit] RESEND_API_KEY is not configured; skipping email notification.');
+    } else {
+      const emailController = new AbortController();
+      const emailTimeout = setTimeout(() => emailController.abort('Email request timed out'), 8000);
+      try {
+        const escapeHtml = (val: string | number | null | undefined) =>
+          String(val ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+
+        const scoreBadgeColor = (score: number) =>
+          score >= 90 ? '#38761D' : score >= 50 ? '#B58900' : '#D32F2F';
+
+        const subject = `PageSpeed Audit Complete: ${schedule.name} (${monthYear})`;
+        const html = `
+          <div style="font-family: Arial, sans-serif; color: #0f172a; max-width: 600px; margin: 0 auto;">
+            <h2 style="margin-bottom: 4px;">${escapeHtml(schedule.name)}</h2>
+            <p style="color: #475569; margin-top: 0;">Automated PageSpeed audit completed for <strong>${escapeHtml(monthYear)}</strong>.</p>
+            <table style="width: 100%; border-collapse: collapse; margin: 16px 0;">
+              <tr>
+                <td style="padding: 10px; border: 1px solid #e2e8f0; background: #f8fafc;"><strong>Total URLs</strong></td>
+                <td style="padding: 10px; border: 1px solid #e2e8f0;">${escapeHtml(items.length)}</td>
+              </tr>
+              <tr>
+                <td style="padding: 10px; border: 1px solid #e2e8f0; background: #f8fafc;"><strong>Avg. Mobile Performance</strong></td>
+                <td style="padding: 10px; border: 1px solid #e2e8f0; font-weight: bold; color: ${scoreBadgeColor(avgMobilePerformance)};">${escapeHtml(avgMobilePerformance)}/100</td>
+              </tr>
+              <tr>
+                <td style="padding: 10px; border: 1px solid #e2e8f0; background: #f8fafc;"><strong>Avg. Desktop Performance</strong></td>
+                <td style="padding: 10px; border: 1px solid #e2e8f0; font-weight: bold; color: ${scoreBadgeColor(avgDesktopPerformance)};">${escapeHtml(avgDesktopPerformance)}/100</td>
+              </tr>
+              <tr>
+                <td style="padding: 10px; border: 1px solid #e2e8f0; background: #f8fafc;"><strong>Status</strong></td>
+                <td style="padding: 10px; border: 1px solid #e2e8f0;">${escapeHtml(snapshotStatus)}</td>
+              </tr>
+              <tr>
+                <td style="padding: 10px; border: 1px solid #e2e8f0; background: #f8fafc;"><strong>Run Date</strong></td>
+                <td style="padding: 10px; border: 1px solid #e2e8f0;">${escapeHtml(reportDateStr)}</td>
+              </tr>
+            </table>
+            <p style="font-size: 13px; color: #334155; margin-top: 12px;">The full styled 12-column Excel report (<code>.xlsx</code>) is attached to this email.</p>
+            <p style="font-size: 12px; color: #64748b;">Sent by PageSpeed QA Report Generator.</p>
+          </div>
+        `;
+
+        const attachments: Array<{ filename: string; content: string }> = [];
+        try {
+          const workbook = await generateExcelWorkbook(items, metadata);
+          const xlsxBuffer = await workbook.xlsx.writeBuffer();
+          const base64Content = Buffer.from(xlsxBuffer).toString('base64');
+          const safeSiteName = (schedule.name || 'Audit').replace(/[^a-zA-Z0-9_-]/g, '_');
+          attachments.push({
+            filename: `PageSpeed_QA_Report_${safeSiteName}_${reportDateStr}.xlsx`,
+            content: base64Content,
+          });
+        } catch (xlsxErr) {
+          console.warn('[ScheduledAudit] Failed to generate Excel attachment:', xlsxErr);
+        }
+
+        const emailPayload: {
+          from: string;
+          to: string[];
+          subject: string;
+          html: string;
+          attachments?: Array<{ filename: string; content: string }>;
+        } = {
+          from: fromAddress,
+          to: [schedule.notificationEmail.trim()],
+          subject,
+          html,
+        };
+        if (attachments.length > 0) {
+          emailPayload.attachments = attachments;
+        }
+
+        const emailRes = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resendApiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(emailPayload),
+          signal: emailController.signal,
+        });
+
+        if (!emailRes.ok) {
+          const errText = await emailRes.text().catch(() => '');
+          console.warn(`[ScheduledAudit] Resend email failed (${emailRes.status}):`, errText);
+        }
+      } catch (emailErr) {
+        console.warn('[ScheduledAudit] Email notification failed:', emailErr);
+      } finally {
+        clearTimeout(emailTimeout);
+      }
+    }
+  }
+
+  // Send optional webhook notification (public HTTP/HTTPS only, 8s timeout)
+  if (schedule.webhookUrl?.trim()) {
+    const rawWebhook = schedule.webhookUrl.trim();
+    let isSafeWebhook = false;
+    try {
+      const parsed = new URL(rawWebhook);
+      const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+      const isPrivate =
+        host === 'localhost' ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        host.endsWith('.localhost') ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        /^127\.|^10\.|^192\.168\.|^169\.254\.|^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+        host.startsWith('fc') ||
+        host.startsWith('fd') ||
+        host.startsWith('fe80:');
+      isSafeWebhook =
+        (parsed.protocol === 'http:' || parsed.protocol === 'https:') && !isPrivate;
+    } catch {
+      isSafeWebhook = false;
+    }
+
+    if (!isSafeWebhook) {
+      console.warn('[ScheduledAudit] Skipping unsafe or invalid webhook URL.');
+    } else {
+      const whController = new AbortController();
+      const whTimeout = setTimeout(() => whController.abort('Webhook timed out'), 8000);
+      try {
+        await fetch(rawWebhook, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            event: 'monthly_audit_completed',
+            scheduleName: schedule.name,
+            monthYear,
+            runDate: runDateIso,
+            totalUrls: items.length,
+            avgMobilePerformance,
+            avgDesktopPerformance,
+          }),
+          signal: whController.signal,
+        });
+      } catch (whErr) {
+        console.warn('Webhook notification failed:', whErr);
+      } finally {
+        clearTimeout(whTimeout);
+      }
+    }
+  }
+}
+
+/**
  * Execute a complete scheduled audit run for a given schedule:
- * Runs concurrent audits with default worker pool concurrency = 3
+ * Runs concurrent audits using schedule.concurrency (clamped 1..5, default 2)
  * Saves complete 12-column snapshot into persistent storage
  */
 export async function executeScheduleAudit(
@@ -223,7 +411,7 @@ export async function executeScheduleAudit(
   apiKey?: string
 ): Promise<SavedReportSnapshot> {
   const urls = schedule.urls;
-  const concurrency = 2; // Safer concurrency for Google PageSpeed API rate limits
+  const concurrency = Math.min(5, Math.max(1, Number(schedule.concurrency) || 2));
 
   const rawResults = await runWorkerPool<string, PageAuditItem>({
     items: urls,
@@ -274,26 +462,17 @@ export async function executeScheduleAudit(
     saveSchedule(schedule);
   }
 
-  // Send optional webhook notification
-  if (schedule.webhookUrl) {
-    try {
-      await fetch(schedule.webhookUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          event: 'monthly_audit_completed',
-          scheduleName: schedule.name,
-          monthYear,
-          runDate: now.toISOString(),
-          totalUrls: validItems.length,
-          avgMobilePerformance: snapshot.avgMobilePerformance,
-          avgDesktopPerformance: snapshot.avgDesktopPerformance,
-        }),
-      });
-    } catch (whErr) {
-      console.warn('Webhook notification failed:', whErr);
-    }
-  }
+  await sendScheduleNotifications({
+    schedule,
+    items: validItems,
+    metadata,
+    avgMobilePerformance: snapshot.avgMobilePerformance,
+    avgDesktopPerformance: snapshot.avgDesktopPerformance,
+    snapshotStatus,
+    monthYear,
+    runDateIso: now.toISOString(),
+    reportDateStr,
+  });
 
   return snapshot;
 }
